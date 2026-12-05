@@ -17,26 +17,32 @@ class KavyaVoiceEngine(
         private const val ERROR_THROTTLE_WINDOW_MS = 15000L
     }
 
-    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val scopeJob = SupervisorJob()
+    private val scope = CoroutineScope(Dispatchers.Main + scopeJob)
     private var lastErrorSpeechTimestamp = 0L
+    private val voiceManager: com.example.ai.tts.VoiceEngineManager
+        get() = com.example.ai.tts.VoiceEngineManager.getInstance(context)
 
-    init {
-        com.example.ai.tts.VoiceEngineManager.getInstance(context).attachAudioPlayer(geminiPlayer)
-    }
+    val isSpeaking: Boolean
+        get() = voiceManager.isSpeaking
 
-    @Volatile
-    var isSpeaking: Boolean = false
-        private set
+    val isSpeakingFlow: kotlinx.coroutines.flow.StateFlow<Boolean>
+        get() = voiceManager.isSpeakingFlow
 
     var onSpeakingStateChanged: ((Boolean) -> Unit)? = null
 
-    private fun updateSpeakingState(speaking: Boolean) {
-        if (isSpeaking != speaking) {
-            isSpeaking = speaking
-            scope.launch(Dispatchers.Main) {
-                onSpeakingStateChanged?.invoke(speaking)
-            }
-        }
+    private val managerSpeakingListener: (Boolean) -> Unit = { speaking ->
+        onSpeakingStateChanged?.invoke(speaking)
+    }
+
+    init {
+        voiceManager.attachAudioPlayer(geminiPlayer)
+        voiceManager.addSpeakingStateListener(managerSpeakingListener)
+    }
+
+    fun shutdown() {
+        voiceManager.removeSpeakingStateListener(managerSpeakingListener)
+        scope.cancel()
     }
 
     fun processAndSpeak(rawText: String, enqueue: Boolean = false, onComplete: (() -> Unit)? = null): SpeechAnalysisResult {
@@ -71,7 +77,6 @@ class KavyaVoiceEngine(
     ) {
         val cleanText = cleanText(text)
         if (cleanText.isBlank()) {
-            updateSpeakingState(false)
             onComplete?.invoke()
             return
         }
@@ -80,7 +85,6 @@ class KavyaVoiceEngine(
         if (text.trim().startsWith("Error:") || isTechnicalErrorString(cleanText)) {
             val accurateExplanation = AiErrorClassifier.resolveConsistentUserExplanation(text)
             Log.w(TAG, "Resolved technical error string to user-facing voice explanation: $accurateExplanation")
-            updateSpeakingState(false)
             val now = System.currentTimeMillis()
             if (now - lastErrorSpeechTimestamp > ERROR_THROTTLE_WINDOW_MS) {
                 lastErrorSpeechTimestamp = now
@@ -102,14 +106,10 @@ class KavyaVoiceEngine(
             stop()
         }
 
-        val engineManager = com.example.ai.tts.VoiceEngineManager.getInstance(context)
-        updateSpeakingState(true)
-
-        engineManager.speak(
+        voiceManager.speak(
             text = cleanText,
             enqueue = enqueue,
             onComplete = {
-                updateSpeakingState(false)
                 onComplete?.invoke()
             },
             speed = effectiveSpeed,
@@ -127,12 +127,10 @@ class KavyaVoiceEngine(
             AiErrorClassifier.lastClassifiedError?.userFacingSpokenText
                 ?: AiErrorCategory.SERVICE_UNAVAILABLE.userFacingHindi
         }
-        updateSpeakingState(true)
-        com.example.ai.tts.VoiceEngineManager.getInstance(context).speak(
+        voiceManager.speak(
             text = naturalFallback,
             enqueue = enqueue,
             onComplete = {
-                updateSpeakingState(false)
                 onComplete?.invoke()
             }
         )
@@ -174,8 +172,7 @@ class KavyaVoiceEngine(
     }
 
     fun stop() {
-        com.example.ai.tts.VoiceEngineManager.getInstance(context).stop()
-        updateSpeakingState(false)
+        voiceManager.stop()
         Log.d(TAG, "VOICE_PLAYBACK_INTERRUPTED")
     }
 

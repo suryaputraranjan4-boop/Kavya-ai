@@ -51,7 +51,7 @@ import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class KucpPlatformTest {
 
     @get:Rule

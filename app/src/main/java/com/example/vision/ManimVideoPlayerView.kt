@@ -203,7 +203,7 @@ fun ManimWorkerStage(
                 }
             } else {
                 Button(
-                    enabled = validation.isValid,
+                    enabled = validation.isValid && endpointConfigured,
                     colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                     onClick = {
                         val updatedObj = runCatching { JSONObject(artifact.scenePayloadJson) }.getOrElse { JSONObject() }.apply {
@@ -218,11 +218,6 @@ fun ManimWorkerStage(
                             undoLabel = "Edit Manim Script"
                         )
                         onArtifactUpdated(savedDraft)
-
-                        if (!endpointConfigured) {
-                            onOpenWorkerSettings()
-                            return@Button
-                        }
 
                         errorLogs = null
                         progress = 0.08f
@@ -259,7 +254,12 @@ fun ManimWorkerStage(
                 ) {
                     Icon(Icons.Default.Movie, contentDescription = "Render MP4", tint = Color.Black, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Render MP4", color = Color.Black, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (endpointConfigured) "Render MP4" else "Worker Required",
+                        color = Color.Black,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -426,14 +426,10 @@ fun TripoSrWorkerStage(
                 }
             } else {
                 Button(
-                    enabled = selectedImageFile != null,
+                    enabled = selectedImageFile != null && endpointConfigured,
                     colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                     onClick = {
                         val img = selectedImageFile ?: return@Button
-                        if (!endpointConfigured) {
-                            onOpenWorkerSettings()
-                            return@Button
-                        }
                         progress = 0.1f
                         activeJob = scope.launch {
                             val glbFile = File(context.filesDir, "visualizations/triposr_${System.currentTimeMillis()}.glb")
@@ -458,7 +454,11 @@ fun TripoSrWorkerStage(
                 ) {
                     Icon(Icons.Default.ViewInAr, contentDescription = "Reconstruct 3D GLB", tint = Color.Black)
                     Spacer(Modifier.width(8.dp))
-                    Text("Reconstruct 3D Mesh (.GLB)", color = Color.Black, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (endpointConfigured) "Reconstruct 3D Mesh (.GLB)" else "Configure Python Worker First",
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

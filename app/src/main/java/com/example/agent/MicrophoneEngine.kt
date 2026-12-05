@@ -509,8 +509,20 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
                             isSilencedByOs = silenced
                             Log.w(TAG, "Android OS mic silenced state changed: silenced=$silenced (session=$activeSessionId)")
                             if (!silenced && isRecordingActive) {
-                                // OS returned mic focus (e.g. call or other app finished) — reset VAD baseline cleanly
+                                // OS returned mic focus (e.g. call or other app finished) — reset VAD baseline and verify AudioRecord health
                                 vad.reset()
+                                val current = audioRecord
+                                if (current == null ||
+                                    current.recordingState != AudioRecord.RECORDSTATE_RECORDING ||
+                                    recordingJob?.isActive != true
+                                ) {
+                                    engineScope.launch {
+                                        val ok = recoverAudioRecord(current)
+                                        if (ok && recordingJob?.isActive != true) {
+                                            startRecordingLoop()
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -595,6 +607,7 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
                             consecutiveAllZeroFrames++
                             if (consecutiveAllZeroFrames == 45) { // ~2.8s of pure digital zero
                                 isSilencedByOs = true
+                                vad.reset()
                                 Log.w(TAG, "Detected sustained all-zero PCM frames (OS mic silencing/preemption).")
                             }
                         } else {
@@ -692,7 +705,7 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
     private fun handleCompletedUtterance(pcmData: ByteArray) {
         engineScope.launch(Dispatchers.IO) {
             val acousticConfidence = vad.computeUtteranceConfidence(pcmData)
-            if (acousticConfidence < 0.30f) {
+            if (acousticConfidence < 0.20f) {
                 Log.d(TAG, "Discarded silent/ambient utterance before STT (acousticConfidence=${"%.2f".format(acousticConfidence)})")
                 if (isRecordingActive && !isAssistantSpeaking) {
                     _engineState.value = if (isSleeping) State.SLEEPING else State.LISTENING

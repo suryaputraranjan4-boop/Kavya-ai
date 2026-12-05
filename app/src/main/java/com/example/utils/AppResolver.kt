@@ -11,6 +11,8 @@ import android.util.Log
 import com.example.services.KavyaAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -85,6 +87,12 @@ data class AppLaunchDiagnostic(
  * - If multiple match, returns AMBIGUOUS with candidate list so user picks.
  */
 class AppResolver(private val context: Context) {
+
+    private val resolverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun shutdown() {
+        resolverScope.cancel()
+    }
 
     companion object {
         private const val TAG = "KavyaAppResolver"
@@ -430,7 +438,7 @@ class AppResolver(private val context: Context) {
 
     fun getInstalledApps(): List<InstalledApp> {
         if (System.currentTimeMillis() - lastIndexTimestamp > 60_000) {
-            CoroutineScope(Dispatchers.IO).launch {
+            resolverScope.launch {
                 refreshIndex()
             }
         }

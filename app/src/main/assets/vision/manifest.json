@@ -1,65 +1,9 @@
 {
-  "generatedAt": "2026-11-19T07:42:36.078Z",
+  "generatedAt": "2026-12-04T22:45:00.000Z",
   "files": {
-    "vision/vendor/three.bundle.mjs": {
-      "sizeBytes": 829027,
-      "sha256": "8c1fce063db2780ee266bbfd44af395e60b14269ca108144f4a84014c4fd04cc"
-    },
-    "vision/vendor/babylon.bundle.mjs": {
-      "sizeBytes": 8574576,
-      "sha256": "99a45897ee9a02cf29f526474b5be627cdd997955480c9a4a11ef40358ca23b7"
-    },
-    "vision/vendor/model-viewer.bundle.mjs": {
-      "sizeBytes": 1081932,
-      "sha256": "7771ffcf39a58d3f87beb9658537162a3a8077cdac6c60fc1674d73c846545da"
-    },
-    "vision/vendor/threepipe.bundle.mjs": {
-      "sizeBytes": 1970247,
-      "sha256": "cdb6b2b9063bef4bac20dcba784b8d7aa13dc8d4549342b0971302d22301b21e"
-    },
-    "vision/vendor/gsplat.bundle.mjs": {
-      "sizeBytes": 129437,
-      "sha256": "dcac6040294699e99673194063ab0117e9c0442fe9feff503a34d48f1caf1d14"
-    },
-    "vision/vendor/cesium/Cesium.js": {
-      "sizeBytes": 6095011,
-      "sha256": "ca180396f07e0c96f5f53b4d18d95ffab7a8a2b5cc115aa9a6fe7037a043c2c7"
-    },
-    "vision/vendor/mermaid.bundle.mjs": {
-      "sizeBytes": 5381490,
-      "sha256": "8414921228f4c0759a5026605e6fb43f2a8f8307290e413eeb6e5ff0fa17c00e"
-    },
-    "vision/vendor/reactflow.bundle.mjs": {
-      "sizeBytes": 408718,
-      "sha256": "be7eafb655f9c4fd324c98406d7c42c20daca25c4b35d11692ec5d10b2b12cfe"
-    },
-    "vision/vendor/reactflow.css": {
-      "sizeBytes": 18296,
-      "sha256": "6e8ffcea56270aa1a53c781073c4647a4fa1a02b2d14016e7c50e56b2c078919"
-    },
-    "vision/vendor/excalidraw.bundle.mjs": {
-      "sizeBytes": 8460896,
-      "sha256": "5d2813cf03386143df62007d40d23af1cc526565e675ab1843d965ac09b1ad0e"
-    },
-    "vision/vendor/excalidraw.css": {
-      "sizeBytes": 144689,
-      "sha256": "e72092760bae272ebe075bdadaff7f82909d318c5d819313185b19e99be31e49"
-    },
     "vision/vendor/d3.bundle.mjs": {
       "sizeBytes": 283460,
       "sha256": "cbec1f2261400157d32a2da479aad001dcf3a43230ce98cdba7d37172c9f9f12"
-    },
-    "vision/vendor/plotly.bundle.js": {
-      "sizeBytes": 4842992,
-      "sha256": "aae4d8a38474c54013bdf0050847cf3835de7eccbf4c8779fcd26e250dadb9bb"
-    },
-    "vision/vendor/echarts.bundle.js": {
-      "sizeBytes": 1121883,
-      "sha256": "b66b25aeb4df84e33199dc21694014d336d222cbd9deb0e5a7c14bd6aa0d0fd0"
-    },
-    "vision/vendor/force-graph-3d.bundle.mjs": {
-      "sizeBytes": 1791437,
-      "sha256": "71b140e1a402231e04ba14f010dbffd4b526663b5956292be1c4d424c7de647a"
     },
     "vision/vendor/gsap.bundle.mjs": {
       "sizeBytes": 71136,

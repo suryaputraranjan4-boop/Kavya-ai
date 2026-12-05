@@ -16,6 +16,8 @@ import com.example.memory.okf.OkfStatus
 import com.example.utils.AppPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,18 +37,23 @@ class MemoryEngine(private val context: Context) {
     private val memoryDao: MemoryDao = AppDatabase.getDatabase(context).memoryDao()
     val okfRepository: OkfMemoryRepository = OkfMemoryRepository.getInstance(context)
     val okfTools: OkfMemoryTools = OkfMemoryTools(okfRepository)
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
         // Asynchronously migrate existing Room records to OKF Git-native format if needed
-        CoroutineScope(Dispatchers.IO).launch {
+        engineScope.launch {
             try {
                 migrateRoomRecordsToOkf()
             } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
+                throw cancelled
+            } catch (e: Exception) {
                 Log.w(TAG, "Background Room -> OKF migration notice: ${e.message}")
             }
         }
+    }
+
+    fun shutdown() {
+        engineScope.cancel()
     }
 
     private suspend fun migrateRoomRecordsToOkf() {

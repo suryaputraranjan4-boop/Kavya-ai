@@ -196,7 +196,7 @@ object SpeechSanitizer {
     fun isValidCommandTranscript(
         raw: String?,
         confidence: Float = 1.0f,
-        minConfidence: Float = 0.35f
+        minConfidence: Float = 0.22f
     ): Boolean {
         if (!confidence.isFinite() || confidence < minConfidence) return false
         val clean = sanitize(raw)
@@ -215,7 +215,7 @@ object SpeechSanitizer {
         newTranscript: String?,
         previousTranscript: String?,
         elapsedMs: Long,
-        windowMs: Long = 2200L
+        windowMs: Long = 1100L
     ): Boolean {
         if (elapsedMs < 0L || elapsedMs > windowMs) return false
         val a = sanitize(newTranscript).lowercase()

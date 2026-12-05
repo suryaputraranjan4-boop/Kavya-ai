@@ -67,8 +67,8 @@ class ApiSystem {
         )
         
         if (candidates.isEmpty()) {
-            Log.d(TAG, "No local API found. Triggering Discovery... (Not implemented)")
-            return ApiExecutionResult.Failure("No matching API found.")
+            Log.d(TAG, "No registered API matched ${match.category}/${match.subcategory}/${match.capability}.")
+            return ApiExecutionResult.Failure("No registered API matched this request.")
         }
         
         // 4. Execution with Fallback Loop

@@ -13,6 +13,8 @@ import android.util.Log
 import com.example.services.KavyaAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -45,6 +47,12 @@ class CommandRouter(private val context: Context) {
     }
 
     val appResolver = AppResolver(context)
+    private val routerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    fun shutdown() {
+        routerScope.cancel()
+        appResolver.shutdown()
+    }
 
     data class SmsRequest(val recipient: String, val message: String)
 
@@ -1007,7 +1015,7 @@ class CommandRouter(private val context: Context) {
     }
 
     private fun triggerAutoPlayFirstVideo() {
-        CoroutineScope(Dispatchers.Default).launch {
+        routerScope.launch {
             delay(1300)
             val service = KavyaAccessibilityService.instance
             if (service != null) {

@@ -61,6 +61,17 @@ object OfflinePrivacyGuard {
         }
     }
 
+    /**
+     * Returns true ONLY when the user has explicitly toggled Strict Offline Mode on.
+     * Selecting GEMMA_OFFLINE as the local AI provider without turning on Strict Offline Mode
+     * keeps AI inference local without blocking user-initiated model or package downloads.
+     */
+    fun isExplicitStrictOfflineEnabled(context: Context? = null): Boolean {
+        val ctx = context ?: appContextRef ?: return false
+        appContextRef = ctx.applicationContext ?: ctx
+        return AppPreferences.isOfflineFallbackEnabled(ctx)
+    }
+
     fun isStrictOfflineMode(context: Context? = null): Boolean {
         val ctx = context ?: appContextRef ?: return false
         appContextRef = ctx.applicationContext ?: ctx
@@ -148,18 +159,35 @@ object OfflinePrivacyGuard {
         }
     }
 
+    /**
+     * Guards user-initiated model and visualization bundle downloads.
+     * Blocked ONLY when explicit Strict Offline Mode is enabled (never falsely blocked solely
+     * because the user selected GEMMA_OFFLINE as their local provider to prepare offline models).
+     */
     fun checkModelDownloadAllowed(
         context: Context? = null,
         modelId: String,
         url: String = ""
     ): Result<Unit> {
         return try {
-            val host = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
-            checkOutboundAllowed(
-                context = context,
-                operation = "model_download:$modelId",
-                host = host
-            )
+            if (isExplicitStrictOfflineEnabled(context)) {
+                val host = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+                val redactedHost = redactForLog(host)
+                val operation = "model_download:$modelId"
+                _blockedRequestCount.incrementAndGet()
+                val event = OfflinePolicyEvent(
+                    operation = operation,
+                    host = redactedHost,
+                    reason = "Strict Offline Mode is enabled. Turn off Strict Offline Mode in Settings -> Advanced to download local models or packages."
+                )
+                _lastBlockedEvent.value = event
+                Log.w(TAG, "BLOCKED download [$operation] host=$redactedHost (Strict Offline Mode)")
+                throw StrictOfflineBlockedException(
+                    operation = operation,
+                    host = redactedHost,
+                    message = "Strict Offline Mode is enabled. Disable Strict Offline Mode in Settings -> Advanced to download '$modelId'."
+                )
+            }
             Result.success(Unit)
         } catch (blocked: StrictOfflineBlockedException) {
             Result.failure(blocked)
@@ -185,25 +213,45 @@ object OfflinePrivacyGuard {
 /**
  * OkHttp interceptor attached to every cloud OkHttpClient in the app.
  * Blocks any outbound HTTP call immediately before DNS/socket creation when Strict Offline Mode is on.
+ * For dedicated model/package downloaders ([isModelDownloadClient] = true), only explicit Strict
+ * Offline Mode blocks downloads so selecting GEMMA_OFFLINE does not prevent fetching offline models.
  */
 class StrictOfflineInterceptor(
     private val contextProvider: () -> Context? = { null },
-    private val operationTag: String = "http_client"
+    private val operationTag: String = "http_client",
+    private val isModelDownloadClient: Boolean = false
 ) : Interceptor {
 
-    constructor(context: Context, operationTag: String = "http_client") : this(
+    constructor(
+        context: Context,
+        operationTag: String = "http_client",
+        isModelDownloadClient: Boolean = false
+    ) : this(
         contextProvider = { context.applicationContext ?: context },
-        operationTag = operationTag
+        operationTag = operationTag,
+        isModelDownloadClient = isModelDownloadClient
     )
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val ctx = contextProvider()
-        OfflinePrivacyGuard.checkOutboundAllowed(
-            context = ctx,
-            operation = "$operationTag:${request.method}",
-            host = request.url.host
-        )
+        if (isModelDownloadClient) {
+            val check = OfflinePrivacyGuard.checkModelDownloadAllowed(
+                context = ctx,
+                modelId = operationTag,
+                url = request.url.toString()
+            )
+            if (check.isFailure) {
+                throw (check.exceptionOrNull() as? IOException
+                    ?: StrictOfflineBlockedException(operationTag, request.url.host))
+            }
+        } else {
+            OfflinePrivacyGuard.checkOutboundAllowed(
+                context = ctx,
+                operation = "$operationTag:${request.method}",
+                host = request.url.host
+            )
+        }
         return chain.proceed(request)
     }
 }

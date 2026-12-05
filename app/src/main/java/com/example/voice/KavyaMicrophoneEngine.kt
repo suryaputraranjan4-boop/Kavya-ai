@@ -5,6 +5,7 @@ import com.example.agent.MicrophoneEngine
 import com.example.services.KavyaVoiceService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,6 +60,7 @@ class KavyaMicrophoneEngine private constructor(private val appContext: Context)
         @Volatile private var instance: KavyaMicrophoneEngine? = null
         private var pendingListener: ((String) -> Unit)? = null
         @Volatile private var isInitialized = false
+        private var observerJob: Job? = null
 
         fun openDefaultAssistantSettings(context: Context) {
             try {
@@ -93,55 +95,42 @@ class KavyaMicrophoneEngine private constructor(private val appContext: Context)
                     pendingListener = null
                 }
 
-                scope.launch {
-                    mic.engineState.collect { state ->
-                        mutedFlow.value = state == MicrophoneEngine.State.MUTED
-                        stateFlow.value = when (state) {
-                            MicrophoneEngine.State.IDLE -> EngineState.MIC_OFF
-                            MicrophoneEngine.State.STARTING -> EngineState.MIC_STARTING
-                            MicrophoneEngine.State.LISTENING -> EngineState.MIC_ACTIVE
-                            MicrophoneEngine.State.SPEECH_DETECTED -> EngineState.MIC_SPEECH_DETECTED
-                            MicrophoneEngine.State.PROCESSING -> EngineState.MIC_PROCESSING
-                            MicrophoneEngine.State.TTS_PLAYBACK -> EngineState.MIC_ACTIVE
-                            MicrophoneEngine.State.MUTED -> EngineState.MIC_MUTED
-                            MicrophoneEngine.State.SLEEPING -> EngineState.MIC_SLEEPING
-                            MicrophoneEngine.State.STOPPING -> EngineState.MIC_STOPPING
-                            MicrophoneEngine.State.ERROR -> EngineState.MIC_ERROR
+                observerJob?.cancel()
+                observerJob = scope.launch {
+                    launch {
+                        mic.engineState.collect { state ->
+                            mutedFlow.value = state == MicrophoneEngine.State.MUTED
+                            stateFlow.value = when (state) {
+                                MicrophoneEngine.State.IDLE -> EngineState.MIC_OFF
+                                MicrophoneEngine.State.STARTING -> EngineState.MIC_STARTING
+                                MicrophoneEngine.State.LISTENING -> EngineState.MIC_ACTIVE
+                                MicrophoneEngine.State.SPEECH_DETECTED -> EngineState.MIC_SPEECH_DETECTED
+                                MicrophoneEngine.State.PROCESSING -> EngineState.MIC_PROCESSING
+                                MicrophoneEngine.State.TTS_PLAYBACK -> EngineState.MIC_ACTIVE
+                                MicrophoneEngine.State.MUTED -> EngineState.MIC_MUTED
+                                MicrophoneEngine.State.SLEEPING -> EngineState.MIC_SLEEPING
+                                MicrophoneEngine.State.STOPPING -> EngineState.MIC_STOPPING
+                                MicrophoneEngine.State.ERROR -> EngineState.MIC_ERROR
+                            }
                         }
                     }
-                }
-
-                scope.launch {
-                    mic.assistantState.collect { st ->
-                        assistantStateFlow.value = st
-                    }
-                }
-
-                scope.launch {
-                    mic.isAssistantPopupVisible.collect { visible ->
-                        assistantPopupVisibleFlow.value = visible
-                    }
-                }
-
-                scope.launch {
-                    mic.amplitude.collect { amp ->
-                        amplitudeFlow.value = amp
-                    }
-                }
-
-                scope.launch {
-                    mic.lastTranscript.collect { txt ->
-                        partialFlow.value = txt
-                    }
-                }
-
-                scope.launch {
-                    mic.lastVoiceError.collect { err ->
-                        lastVoiceErrorFlow.value = err
-                    }
+                    launch { mic.assistantState.collect { assistantStateFlow.value = it } }
+                    launch { mic.isAssistantPopupVisible.collect { assistantPopupVisibleFlow.value = it } }
+                    launch { mic.amplitude.collect { amplitudeFlow.value = it } }
+                    launch { mic.lastTranscript.collect { partialFlow.value = it } }
+                    launch { mic.lastVoiceError.collect { lastVoiceErrorFlow.value = it } }
                 }
 
                 isInitialized = true
+            }
+        }
+
+        fun shutdown() {
+            synchronized(this) {
+                observerJob?.cancel()
+                observerJob = null
+                isInitialized = false
+                instance = null
             }
         }
 
@@ -167,7 +156,6 @@ class KavyaMicrophoneEngine private constructor(private val appContext: Context)
         fun setMuted(context: Context, muted: Boolean) {
             init(context)
             MicrophoneEngine.getInstance(context).setMuted(muted)
-            mutedFlow.value = muted
         }
 
         fun toggleMute(context: Context): Boolean {
@@ -175,7 +163,6 @@ class KavyaMicrophoneEngine private constructor(private val appContext: Context)
             val mic = MicrophoneEngine.getInstance(context)
             val next = mic.engineState.value != MicrophoneEngine.State.MUTED
             mic.setMuted(next)
-            mutedFlow.value = next
             return next
         }
 

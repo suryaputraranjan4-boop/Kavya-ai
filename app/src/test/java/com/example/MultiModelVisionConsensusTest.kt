@@ -603,8 +603,8 @@ class MultiModelVisionConsensusTest {
         voiceMgr.setGeminiVoiceName("Aoede")
         assertEquals("Aoede", voiceMgr.getGeminiVoiceName())
 
-        // Indic Tiny TTS remains selectable if user explicitly opts in later
-        voiceMgr.setActiveEngine(VoiceEngine.INDIC_TINY_TTS)
-        assertEquals(VoiceEngine.INDIC_TINY_TTS, voiceMgr.getActiveEngine())
+        // Built-in offline System TTS remains selectable without any downloads
+        voiceMgr.setActiveEngine(VoiceEngine.SYSTEM_TTS)
+        assertEquals(VoiceEngine.SYSTEM_TTS, voiceMgr.getActiveEngine())
     }
 }

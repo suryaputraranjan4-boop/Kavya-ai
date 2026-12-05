@@ -16,6 +16,8 @@ import com.example.R
 import com.example.data.AppDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
@@ -36,7 +38,7 @@ class AlarmReceiver : BroadcastReceiver() {
         Log.i(TAG, "onReceive: action=$action")
 
         val pendingResult = goAsync()
-        val scope = CoroutineScope(Dispatchers.IO)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         scope.launch {
             try {
@@ -65,6 +67,7 @@ class AlarmReceiver : BroadcastReceiver() {
             } catch (e: Exception) {
                 Log.e(TAG, "Error processing alarm action $action: ${e.message}", e)
             } finally {
+                scope.cancel()
                 pendingResult.finish()
             }
         }

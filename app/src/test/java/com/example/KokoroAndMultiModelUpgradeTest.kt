@@ -13,10 +13,6 @@ import com.example.ai.offline.ModelDownloadCoordinator
 import com.example.ai.offline.ModelLifecycleState
 import com.example.ai.offline.OfflineStorageProfile
 import com.example.ai.offline.OnDeviceVisionOrchestrator
-import com.example.ai.tts.KokoroLanguageMode
-import com.example.ai.tts.KokoroLanguageSegmenter
-import com.example.ai.tts.KokoroSpeechScript
-import com.example.ai.tts.KokoroTtsEngine
 import com.example.ai.tts.VoiceEngine
 import com.example.ai.tts.VoiceEngineManager
 import com.example.visual.ExplanationStepController
@@ -65,91 +61,27 @@ class KokoroAndMultiModelUpgradeTest {
     }
 
     // =========================================================================
-    // 1. KOKORO LANGUAGE SEGMENTER & FEMALE-ONLY POLICY TESTS
+    // 1. VOICE ENGINE BILINGUAL SEGMENTER & ZERO-DOWNLOAD ENGINE TESTS
     // =========================================================================
 
     @Test
-    fun kokoroSegmenter_switchesBilingualHindiHinglishEnglishToFemaleVoicesOnly() {
+    fun voiceEngineManager_segmentsBilingualHindiAndEnglishClausesCleanly() {
         val mixed = "नमस्ते! Kavya ready hai. Please open the Settings menu now."
-        val segments = KokoroLanguageSegmenter.segmentText(
-            rawText = mixed,
-            languageMode = KokoroLanguageMode.AUTO_HINDI_ENGLISH,
-            hindiVoiceId = "hf_alpha",
-            englishVoiceId = "af_heart"
-        )
-
-        assertTrue("Expected >= 2 bilingual clauses", segments.size >= 2)
-        assertTrue(segments.any { it.script == KokoroSpeechScript.HINDI_DEVANAGARI && it.voiceId == "hf_alpha" && it.locale == "hi" })
-        assertTrue(segments.any { it.script == KokoroSpeechScript.ENGLISH_LATIN && it.voiceId == "af_heart" && it.locale == "en-US" })
-        assertTrue("Every voice ID must be female-only", segments.all { KokoroLanguageSegmenter.isAllowedFemaleVoice(it.voiceId) })
+        val segments = VoiceEngineManager.segmentBilingualText(mixed)
+        assertTrue("Expected >= 2 bilingual segments", segments.size >= 2)
+        assertTrue("Expected at least one Devanagari Hindi segment", segments.any { it.second })
+        assertTrue("Expected at least one Latin/English segment", segments.any { !it.second })
     }
 
     @Test
-    fun kokoroSegmenter_detectsRomanizedHinglishAndBlocksMaleVoices() {
-        assertFalse(KokoroLanguageSegmenter.isAllowedFemaleVoice("am_adam"))
-        assertFalse(KokoroLanguageSegmenter.isAllowedFemaleVoice("hm_omega"))
-        assertFalse(KokoroLanguageSegmenter.isAllowedFemaleVoice("bm_george"))
-        assertTrue(KokoroLanguageSegmenter.isAllowedFemaleVoice("hf_alpha"))
-        assertTrue(KokoroLanguageSegmenter.isAllowedFemaleVoice("hf_beta"))
-        assertTrue(KokoroLanguageSegmenter.isAllowedFemaleVoice("af_heart"))
-        assertTrue(KokoroLanguageSegmenter.isAllowedFemaleVoice("bf_emma"))
-
-        assertEquals("hf_alpha", KokoroLanguageSegmenter.sanitizeHindiVoice("hm_omega"))
-        assertEquals("af_heart", KokoroLanguageSegmenter.sanitizeEnglishVoice("am_adam"))
-
-        val filtered = KokoroLanguageSegmenter.filterFemaleVoices(listOf("am_adam", "hm_omega", "hf_beta", "af_nova"))
-        assertEquals(listOf("hf_beta", "af_nova"), filtered.map { it.id })
-
-        val hinglishSegs = KokoroLanguageSegmenter.segmentText(
-            rawText = "Namaste, aapka kaam abhi shuru karo",
-            languageMode = KokoroLanguageMode.AUTO_HINDI_ENGLISH,
-            hindiVoiceId = "hf_beta",
-            englishVoiceId = "af_heart"
-        )
-        assertTrue(hinglishSegs.isNotEmpty())
-        assertEquals("hf_beta", hinglishSegs.first().voiceId)
-        assertEquals(KokoroSpeechScript.HINGLISH_ROMAN, hinglishSegs.first().script)
-    }
-
-    @Test
-    fun kokoroTtsEngine_pcm16ConversionAndStrictNoSilentFallbackOnMissingModel() {
-        val pcmBytes = KokoroTtsEngine.floatPcmToPcm16Bytes(floatArrayOf(0.0f, 1.0f, -1.0f))
-        assertEquals(6, pcmBytes.size)
-        val shorts = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        assertEquals(0.toShort(), shorts.get(0))
-        assertEquals(32767.toShort(), shorts.get(1))
-        assertEquals((-32767).toShort(), shorts.get(2))
-
-        // Verify VoiceEngineManager surfaces real Kokoro error cleanly without falling back silently
+    fun voiceEngineManager_switchesBetweenGeminiAndBuiltInOfflineSystemTts() {
         val voiceMgr = VoiceEngineManager.getInstance(context)
-        voiceMgr.setActiveEngine(VoiceEngine.KOKORO_82M)
-        val latch = CountDownLatch(1)
-        var capturedError: String? = null
-        voiceMgr.onSpeechError = { msg ->
-            capturedError = msg
-            latch.countDown()
-        }
-        voiceMgr.speak("Namaste world")
-        val deadline = System.currentTimeMillis() + 5_000L
-        while (latch.count > 0 && System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
-        }
-        assertTrue("Kokoro error callback should fire", latch.count == 0L)
-        assertNotNull(capturedError)
-        assertEquals(VoiceEngine.KOKORO_82M, voiceMgr.getActiveEngine())
-        voiceMgr.onSpeechError = null
-    }
+        voiceMgr.setActiveEngine(VoiceEngine.SYSTEM_TTS)
+        assertEquals(VoiceEngine.SYSTEM_TTS, voiceMgr.getActiveEngine())
+        assertTrue(voiceMgr.getActiveEngine().isOffline)
 
-    @Test
-    @Config(sdk = [24])
-    fun kokoroTtsEngine_gatesSafelyOnApi24WhileKeepingMinSdk24ApkCompatibility() = runBlocking {
-        assertEquals(24, Build.VERSION.SDK_INT)
-        assertFalse(KokoroTtsEngine.isDeviceSupported())
-        val engine = KokoroTtsEngine(context)
-        val res = engine.ensureLoadedAndWarmedUp()
-        assertTrue(res.isFailure)
-        assertTrue(res.exceptionOrNull()?.message?.contains("UNSUPPORTED_DEVICE") == true)
+        voiceMgr.setActiveEngine(VoiceEngine.GEMINI_VOICE)
+        assertEquals(VoiceEngine.GEMINI_VOICE, voiceMgr.getActiveEngine())
     }
 
     // =========================================================================
@@ -192,7 +124,7 @@ class KokoroAndMultiModelUpgradeTest {
         try {
             val baseDir = tempFolder.newFolder("budget_check")
             val coordinator = ModelDownloadCoordinator.getInstance(context)
-            val recommendedIds = ModelCatalog.getVoiceDescriptors().map { it.manifest.modelId }
+            val recommendedIds = ModelCatalog.getSpeechRecognitionDescriptors().map { it.manifest.modelId }
 
             val okPreview = coordinator.previewBatchBudget(
                 modelIds = recommendedIds,

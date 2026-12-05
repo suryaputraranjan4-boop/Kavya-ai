@@ -469,21 +469,6 @@ class MasterRepairIntegrationTest {
         assertTrue("Unconsented voice reference upload must fail explicitly", result is com.example.ai.ChatterboxResult.Error)
         val errMsg = (result as com.example.ai.ChatterboxResult.Error).message
         assertTrue("Error must cite VOICE_UPLOAD_CONSENT_REQUIRED", errMsg.contains("VOICE_UPLOAD_CONSENT_REQUIRED"))
-
-        // Verify partial file cleanup on deleteFile()
-        val mgr = com.example.ai.ChatterboxModelManager.getInstance(context)
-        val spec = com.example.ai.ChatterboxModelManager.OFFICIAL_SPECS.first()
-        val target = mgr.getModelFile(spec.fileName)
-        val part = File(target.parentFile, target.name + ".part")
-        val marker = File(target.parentFile, target.name + ".verified")
-        target.writeBytes(byteArrayOf(1, 2, 3))
-        part.writeBytes(byteArrayOf(4, 5, 6))
-        marker.writeText("3")
-
-        mgr.deleteFile(spec.id)
-        assertFalse("Target file must be removed", target.exists())
-        assertFalse("Orphan .part file must be removed on deleteFile", part.exists())
-        assertFalse("Verification marker must be removed on deleteFile", marker.exists())
     }
 
     @Test

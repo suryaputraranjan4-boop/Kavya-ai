@@ -64,49 +64,8 @@ data class ManagedModelDescriptor(
  */
 object ModelCatalog {
 
-    const val KOKORO_PINNED_REVISION = "5d1501f"
-
-    val KOKORO_GPU_MANIFEST = OfflineModelManifest(
-        modelId = "kokoro-82m-gpu-fp16",
-        sourceRepoId = "hexgrad/Kokoro-82M",
-        runtimeRepoId = "litert-community/Kokoro-82M",
-        pinnedRevision = KOKORO_PINNED_REVISION,
-        license = "Apache-2.0",
-        minimumProfile = OfflineStorageProfile.STRICT_2GB,
-        artifacts = listOf(
-            OfflineArtifactSpec(
-                fileName = "kokoro_int8_gpu_fp16.litertlm",
-                relativePath = "kokoro/$KOKORO_PINNED_REVISION/kokoro_int8_gpu_fp16.litertlm",
-                downloadUrl = "https://huggingface.co/litert-community/Kokoro-82M/resolve/$KOKORO_PINNED_REVISION/kokoro_int8_gpu_fp16.litertlm",
-                expectedSizeBytes = 294_750_530L,
-                expectedSha256 = "1ef178b127ec48c737daf17eabb4cea5f6b3ffbc510aced270fe5c267bbeac52",
-                format = GemmaModelFormat.LITERT_LM,
-                isMandatory = true,
-                role = "kokoro_litert_gpu"
-            )
-        )
-    )
-
-    val KOKORO_CPU_MANIFEST = OfflineModelManifest(
-        modelId = "kokoro-82m-cpu-fp16",
-        sourceRepoId = "hexgrad/Kokoro-82M",
-        runtimeRepoId = "litert-community/Kokoro-82M",
-        pinnedRevision = KOKORO_PINNED_REVISION,
-        license = "Apache-2.0",
-        minimumProfile = OfflineStorageProfile.STRICT_2GB,
-        artifacts = listOf(
-            OfflineArtifactSpec(
-                fileName = "kokoro_int8_fp16.litertlm",
-                relativePath = "kokoro/$KOKORO_PINNED_REVISION/kokoro_int8_fp16.litertlm",
-                downloadUrl = "https://huggingface.co/litert-community/Kokoro-82M/resolve/$KOKORO_PINNED_REVISION/kokoro_int8_fp16.litertlm",
-                expectedSizeBytes = 294_783_298L,
-                expectedSha256 = "e7b931ee5d4b7104012a838c9eee240d19ea69cb3ca269041a3274f83dbb7fa1",
-                format = GemmaModelFormat.LITERT_LM,
-                isMandatory = true,
-                role = "kokoro_litert_cpu"
-            )
-        )
-    )
+    // Removed legacy Kokoro-82M / Indic Tiny TTS model manifests.
+    // Speech synthesis uses Gemini Voice with built-in offline Android System TTS fallback (zero downloads required).
 
     /**
      * Genuine multilingual offline speech recognition model (Hindi, English, Hinglish)
@@ -224,27 +183,7 @@ object ModelCatalog {
         )
     )
 
-    fun getVoiceDescriptors(): List<ManagedModelDescriptor> = listOf(
-        ManagedModelDescriptor(
-            manifest = KOKORO_GPU_MANIFEST,
-            displayName = "Kokoro-82M Bilingual (GPU FP16)",
-            group = ModelCatalogGroup.VOICE,
-            purposeSummary = "Real offline Hindi (Devanagari/Hinglish) + English female TTS via MediaPipe TextToSpeech GPU OpenCL (~295 MB)",
-            estimatedSizeBytes = 309_000_000L,
-            minApiLevel = 26,
-            requiredAbis = listOf("arm64-v8a"),
-            recommendedDefault = true
-        ),
-        ManagedModelDescriptor(
-            manifest = KOKORO_CPU_MANIFEST,
-            displayName = "Kokoro-82M Bilingual (CPU XNNPACK)",
-            group = ModelCatalogGroup.VOICE,
-            purposeSummary = "CPU fallback variant for emulators or devices without OpenCL FP16 (~295 MB)",
-            estimatedSizeBytes = 309_000_000L,
-            minApiLevel = 26,
-            requiredAbis = listOf("arm64-v8a")
-        )
-    )
+    fun getVoiceDescriptors(): List<ManagedModelDescriptor> = emptyList()
 
     fun getSpeechRecognitionDescriptors(): List<ManagedModelDescriptor> = listOf(
         ManagedModelDescriptor(

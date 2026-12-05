@@ -40,11 +40,6 @@ import com.example.memory.okf.OkfCategory
 import com.example.memory.okf.OkfMemoryRepository
 import com.example.memory.okf.OkfMemoryTools
 import com.example.memory.okf.OkfProvenance
-import com.example.scraper.maps.GoogleMapsQueryParser
-import com.example.scraper.maps.GoogleMapsScraperClient
-import com.example.scraper.maps.MapsScraperJobManager
-import com.example.scraper.maps.ScrapeResult
-import com.example.scraper.maps.ScrapedBusiness
 import com.example.ui.components.VoiceState
 import com.example.utils.AppLaunchDiagnostic
 import com.example.utils.CommandRouter
@@ -152,8 +147,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     val obsidianVaultManager = com.example.memory.obsidian.ObsidianVaultManager(application)
     val okfRepository: OkfMemoryRepository get() = memoryEngine.okfRepository
     val okfTools: OkfMemoryTools get() = memoryEngine.okfTools
-    val mapsJobManager: MapsScraperJobManager = MapsScraperJobManager.getInstance(application)
-    val mapsScraperClient = GoogleMapsScraperClient(application)
     val contextEngine = ContextEngine()
     val screenInspector = ScreenInspector()
     val verificationEngine = VerificationEngine(screenInspector)
@@ -166,6 +159,16 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     )
     val apiSystem = com.example.api.ApiSystem()
     val ceoOrchestrator = com.example.orchestrator.CeoAiOrchestrator(application)
+    val commandPipeline = com.example.agent.KavyaCommandPipeline(
+        appContext = application,
+        commandRouter = commandRouter,
+        ceoOrchestrator = ceoOrchestrator,
+        memoryEngine = memoryEngine,
+        okfTools = okfTools,
+        apiSystem = apiSystem,
+        androidAgent = androidAgent
+    )
+    val pipelineStage: StateFlow<com.example.agent.PipelineStage> = commandPipeline.stage
     val orchestrationState: StateFlow<com.example.orchestrator.OrchestrationSnapshot> =
         com.example.orchestrator.TaskOrchestrationStateMachine.snapshot
 
@@ -1276,202 +1279,46 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                // 0a-bis. Unified Visualization & Rendering Tool Router (Jarvis Orb + Conversational)
-                val vizDecision = com.example.vision.VisualizationOrchestrator.classifyVisualizationRequest(prompt)
-                if (cleanResponse.isBlank() &&
-                    vizDecision.isVisualizationIntent &&
-                    gateDecision.category !in listOf(
-                        com.example.agent.IntentCategory.STOP,
-                        com.example.agent.IntentCategory.CANCEL,
-                        com.example.agent.IntentCategory.SLEEP,
-                        com.example.agent.IntentCategory.SCHEDULE,
-                        com.example.agent.IntentCategory.MEMORY_SAVE,
-                        com.example.agent.IntentCategory.MEMORY_RECALL
-                    )
-                ) {
-                    val chosenSpec = com.example.vision.VisionTechRegistry.getSpec(vizDecision.primaryTech)
-                    com.example.visual.JarvisOverlayController.setOrbState(com.example.visual.JarvisOrbState.WORKING)
-                    val latch = kotlinx.coroutines.CompletableDeferred<com.example.vision.VisualizationArtifact?>()
-                    com.example.vision.VisualizationOrchestrator.generateVisualizationAsync(
-                        context = getApplication(),
-                        prompt = prompt,
-                        preferredTechId = vizDecision.primaryTech,
-                        source = com.example.vision.VisualizationEntrySource.JARVIS_ORB
-                    ) { generated ->
-                        latch.complete(generated)
-                    }
-                    val builtArtifact = kotlinx.coroutines.withTimeoutOrNull(8500L) { latch.await() }
-                    if (builtArtifact != null) {
-                        com.example.visual.JarvisOverlayController.setOrbState(com.example.visual.JarvisOrbState.EXPLAINING)
-                        cleanResponse = "Created '${builtArtifact.title}' with ${chosenSpec.displayName}. ${builtArtifact.summaryText}\nOpen Hamburger Menu -> Vision (or tap the Hub icon on the Jarvis Orb) to inspect and export."
-                    } else {
-                        cleanResponse = "Preparing '${chosenSpec.displayName}' visualization in Vision Studio for your request."
-                    }
-                    aType = "VISION_STUDIO"
-                    aParam = vizDecision.primaryTech.wireId
-                    if (_autoSpeak.value && !alreadySpoken) {
-                        voiceEngine.processAndSpeak(cleanResponse, enqueue = false)
-                        alreadySpoken = true
-                    }
-                }
-
-                // 0b. CEO AI ORCHESTRATOR ROUTING (AI = ONLY BRAIN, ACCESSIBILITY = RESTRICTED EXECUTOR)
-                // All device actions, app opens, taps, types, scrolls, calls, messages, media, and multi-step commands
-                // MUST pass exclusively through CeoAiOrchestrator -> SelectedProviderClient -> AiAuthorityGateway -> ScreenObservation -> Verification.
-                val classified = if (!isConversationalTurn) {
-                    UserCommandClassifier.classify(prompt, commandRouter.appResolver)
-                } else {
-                    ClassifiedCommand(CommandCategory.CONVERSATION, rawPrompt = prompt)
-                }
-
-                val isDeviceAutomationRequest = !isConversationalTurn && (
-                    gateDecision.category == com.example.agent.IntentCategory.ACTION ||
-                    gateDecision.category == com.example.agent.IntentCategory.MULTI_STEP_TASK ||
-                    gateDecision.category == com.example.agent.IntentCategory.UNKNOWN_OR_AMBIGUOUS ||
-                    classified.isMultiStep ||
-                    classified.category in listOf(
-                        CommandCategory.OPEN_APP,
-                        CommandCategory.SEARCH_IN_APP,
-                        CommandCategory.INTERACT_IN_APP,
-                        CommandCategory.PLAY_MEDIA,
-                        CommandCategory.CALL,
-                        CommandCategory.SEND_MESSAGE,
-                        CommandCategory.SYSTEM_ACTION
-                    ) ||
-                    isVisualInteractionIntent(prompt)
-                )
-
-                if (cleanResponse.isBlank() && isDeviceAutomationRequest) {
-                    val outcome = ceoOrchestrator.runTask(
-                        userCommand = prompt,
-                        requiresScreenVision = true,
-                        onStatusUpdate = { status ->
-                            _agentActionStatus.value = status
-                        },
-                        onRequestConfirmation = { req ->
-                            requestUserConfirmation(req)
-                        }
-                    )
-                    _agentActionStatus.value = null
-                    cleanResponse = outcome.finalMessage
-                    aType = if (outcome.success) "CEO_ORCHESTRATED" else outcome.failureCode
-                    aParam = "steps=${outcome.stepsExecuted}, verified=${outcome.verifiedSteps}"
-                    val historyItem = CommandHistoryItem(
-                        command = prompt.take(80),
-                        result = cleanResponse,
-                        timestamp = System.currentTimeMillis()
-                    )
-                    _commandHistory.value = listOf(historyItem) + _commandHistory.value
-                    if (_autoSpeak.value && cleanResponse.isNotBlank() && !alreadySpoken) {
-                        voiceEngine.processAndSpeak(cleanResponse, enqueue = false)
-                        alreadySpoken = true
-                    }
-                }
-
-                // 0c. Fast Path & Intent Routing Check
+                // 0b. Single Authoritative Command & Orchestration Pipeline
                 var isFastChat = false
-                val lowerPrompt = prompt.lowercase(java.util.Locale.ROOT).trim()
-                val fastPhrases = listOf("hi", "hello", "hey", "how are you", "what's up", "good morning", "good night", "thanks", "thank you", "okay", "yes", "no", "what is your name", "who are you")
-                if (fastPhrases.any { lowerPrompt == it || lowerPrompt.startsWith("$it ") || lowerPrompt.endsWith(" $it") }) {
-                    isFastChat = true
-                }
-                
-                val intentMatch = if (!isFastChat) apiSystem.router.routeIntent(prompt) else null
-
-                if (!isFastChat && intentMatch == null) {
-                    // 1. Check for explicit Memory Extraction / Forget commands
-                    val memoryExtraction = memoryEngine.processAndExtractMemory(prompt, sourceConversation = prompt)
-                    if (memoryExtraction.detected && memoryExtraction.confirmationText.isNotBlank()) {
-                        cleanResponse = memoryExtraction.confirmationText
-                        if (_autoSpeak.value) {
-                            voiceEngine.processAndSpeak(cleanResponse, enqueue = true)
-                            alreadySpoken = true
-                        }
-                    }
-                    
-                    // 2. Check for explicit Conversational Recall questions
-                    if (cleanResponse.isBlank()) {
-                        val recallAnswer = memoryEngine.handleConversationalRecall(prompt)
-                        if (recallAnswer != null) {
-                            cleanResponse = recallAnswer
-                            if (_autoSpeak.value) {
-                                voiceEngine.processAndSpeak(cleanResponse, enqueue = true)
-                                alreadySpoken = true
-                            }
-                        }
-                    }
-
-                    // 2b. Check for explicit OKF Memory tool commands
-                    if (cleanResponse.isBlank()) {
-                        val memoryToolResponse = handleExplicitMemoryCommand(prompt)
-                        if (memoryToolResponse != null) {
-                            cleanResponse = memoryToolResponse
-                            if (_autoSpeak.value) {
-                                voiceEngine.processAndSpeak(cleanResponse, enqueue = true)
-                                alreadySpoken = true
-                            }
-                        }
-                    }
-
-                    // 2c. Check for Google Maps business research queries
-                    if (cleanResponse.isBlank() && isGoogleMapsQuery(prompt)) {
-                        val mapsResponse = handleGoogleMapsQuery(prompt)
-                        cleanResponse = mapsResponse
-                        if (_autoSpeak.value) {
-                            val shortSpoken = "Maine Google Maps par jaankari search kar li hai."
-                            voiceEngine.processAndSpeak(shortSpoken, enqueue = false)
-                            alreadySpoken = true
-                        }
-                    }
-                }
-
                 var apiContextStr = ""
-                // 3. Intelligent Public API Orchestration
-                if (!isFastChat && cleanResponse.isBlank()) {
-                    val apiResult = apiSystem.processRequest(prompt)
-                    if (apiResult is com.example.api.ApiExecutionResult.Success) {
-                        apiContextStr = "API_RESULT: " + apiResult.data
-                        // Let it fall through to Gemini LLM to format naturally
-                    } else if (apiResult is com.example.api.ApiExecutionResult.Failure) {
-                        // Let it fall through to LLM or TaskPlanner
-                    } else if (apiResult is com.example.api.ApiExecutionResult.ToolRedirect) {
-                        // Will be handled by Task Planner below
-                    }
-                }
-
-                // 3b. Screen Understanding / Visual Q&A triggers ONLY on explicit screen-explain or explicit step-by-step guidance queries (no unwanted step narration in normal chat)
-                val lowerForScreen = prompt.lowercase(java.util.Locale.ROOT)
-                val isExplicitScreenQuery = lowerForScreen.contains("screen") ||
-                    lowerForScreen.contains("what is this") ||
-                    lowerForScreen.contains("explain this") ||
-                    com.example.visual.JarvisGuidanceEngine.isStepByStepGuidanceQuery(prompt)
                 var isJarvisScreenExplain = false
-                if (!isFastChat && cleanResponse.isBlank() && isExplicitScreenQuery) {
-                    isJarvisScreenExplain = true
-                    val freshObs = com.example.orchestrator.ScreenObservationCoordinator.captureFreshObservation(getApplication())
-                    if (freshObs != null) {
-                        com.example.visual.JarvisGuidanceEngine.explainActiveScreenAsync(getApplication(), prompt)
-                    }
-                }
-
-                // 4. Unified Dynamic Agent Orchestrator (parallel research, connected services, explicit agents, recurring schedules)
-                if (recursionDepth == 0 && !isFastChat && cleanResponse.isBlank()) {
-                    val unifiedOrchestrator = com.example.agent.UnifiedAgentOrchestrator.getInstance(getApplication())
-                    val route = unifiedOrchestrator.classifyRequest(prompt)
-                    if (route != com.example.agent.OrchestrationRoute.DIRECT_CHAT) {
-                        val runSummary = unifiedOrchestrator.orchestrateFromChat(
-                            prompt = prompt,
-                            chatId = chatId.hashCode().toLong(),
-                            androidAgent = androidAgent,
-                            forcedRoute = route,
-                            onStatusUpdate = { status ->
-                                _latestKavyaCaption.value = status
-                                _messages.value = _messages.value.map { msg ->
-                                    if (msg.id == loadingMsgId) msg.copy(text = status, isLoading = true) else msg
-                                }
+                if (cleanResponse.isBlank()) {
+                    val dispatch = commandPipeline.dispatchTurn(
+                        prompt = prompt,
+                        chatId = chatId,
+                        recursionDepth = recursionDepth,
+                        gateDecision = gateDecision,
+                        isConversationalTurn = isConversationalTurn,
+                        isVisualInteraction = isVisualInteractionIntent(prompt),
+                        onAgentStatus = { status -> _agentActionStatus.value = status },
+                        onLiveCaptionStatus = { status ->
+                            _latestKavyaCaption.value = status
+                            _messages.value = _messages.value.map { msg ->
+                                if (msg.id == loadingMsgId) msg.copy(text = status, isLoading = true) else msg
                             }
-                        )
-                        cleanResponse = runSummary.finalSummary
+                        },
+                        onRequestConfirmation = { req -> requestUserConfirmation(req) }
+                    )
+                    isFastChat = dispatch.isFastChat
+                    apiContextStr = dispatch.apiContextStr
+                    isJarvisScreenExplain = dispatch.isJarvisScreenExplain
+                    if (dispatch.handled) {
+                        cleanResponse = dispatch.directResponse
+                        if (dispatch.actionType != null) aType = dispatch.actionType
+                        if (dispatch.actionParam != null) aParam = dispatch.actionParam
+                        if (dispatch.recordCommandHistory) {
+                            val historyItem = CommandHistoryItem(
+                                command = prompt.take(80),
+                                result = cleanResponse,
+                                timestamp = System.currentTimeMillis()
+                            )
+                            _commandHistory.value = listOf(historyItem) + _commandHistory.value
+                        }
+                        if (dispatch.shouldSpeakDirectResponse && _autoSpeak.value && cleanResponse.isNotBlank() && !alreadySpoken) {
+                            voiceEngine.processAndSpeak(cleanResponse, enqueue = dispatch.speakEnqueue)
+                            alreadySpoken = true
+                        }
                     }
                 }
 
@@ -1735,6 +1582,7 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                 com.example.state.KavyaStateManager.setGeminiState("ERROR")
             } finally {
                 if (!shouldRecurse || recursionDepth >= 5) {
+                    commandPipeline.markIdle()
                     _isProcessing.value = false
                     _agentActionStatus.value = null
                     _voiceState.value = VoiceState.IDLE
@@ -1777,78 +1625,13 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
         voiceEngine.stop()
     }
 
-    private fun isGoogleMapsQuery(prompt: String): Boolean {
-        val lower = prompt.lowercase(java.util.Locale.ROOT)
-        val hasMapKeyword = lower.contains("google map") || lower.contains("google maps") || lower.contains("maps pe") || lower.contains("maps par")
-        val hasBusinessSearch = (lower.contains("find") || lower.contains("search") || lower.contains("dhundo") || lower.contains("dhoondo") || lower.contains("batao") || lower.contains("nikalo")) &&
-            (lower.contains("cafe") || lower.contains("restaurant") || lower.contains("dentist") || lower.contains("hospital") ||
-             lower.contains("gym") || lower.contains("hotel") || lower.contains("bakery") || lower.contains("salon") ||
-             lower.contains("pharmacy") || lower.contains("clinic") || lower.contains("school") || lower.contains("shop") || lower.contains("store")) &&
-            (lower.contains(" in ") || lower.contains(" near ") || lower.contains(" me ") || lower.contains(" mein ") || lower.contains(" ke pass ") || lower.contains(" ke paas "))
-        return hasMapKeyword || hasBusinessSearch
-    }
-
-    private suspend fun handleGoogleMapsQuery(prompt: String): String {
-        val query = GoogleMapsQueryParser.parse(prompt)
-        _agentActionStatus.value = "Searching Google Maps for ${query.toSearchTerm()}..."
-        val result = mapsScraperClient.searchBusinesses(query)
-        _agentActionStatus.value = null
-        return when (result) {
-            is ScrapeResult.Success -> {
-                // Update persistent knowledge in OKF memory
-                okfRepository.createKnowledge(
-                    key = "last_maps_search",
-                    content = "Last Google Maps search was for '${query.toSearchTerm()}' finding ${result.businesses.size} locations.",
-                    category = OkfCategory.FACT,
-                    importance = 3
-                )
-                
-                val builder = StringBuilder()
-                builder.append("📍 **Google Maps Results: ${query.toSearchTerm()}**\n\n")
-                result.businesses.forEachIndexed { idx, biz ->
-                    builder.append("${idx + 1}. **${biz.name}**")
-                    if (biz.category.isNotBlank()) builder.append(" (${biz.category})")
-                    if (biz.rating > 0) builder.append(" • ⭐ ${biz.rating} (${biz.reviewCount} reviews)")
-                    builder.append("\n")
-                    if (biz.address.isNotBlank()) builder.append("   🏢 ${biz.address}\n")
-                    if (biz.phone.isNotBlank()) builder.append("   📞 ${biz.phone}\n")
-                    if (biz.website.isNotBlank()) builder.append("   🌐 ${biz.website}\n")
-                    builder.append("\n")
-                }
-                builder.toString().trim()
-            }
-            is ScrapeResult.EmptyResult -> {
-                "Google Maps par '${result.query}' ke liye koi vyavsay (business) nahi mila."
-            }
-            is ScrapeResult.ServiceUnavailable -> {
-                "Google Maps Scraper service abhi connect nahi ho pa rahi hai. Kripya sunishchit karein ki Docker container chal raha hai:\n`${result.serviceUrl}`\n\nCommand: `docker run -d -p 8080:8080 mahanaicoach/google-maps-scraper-kit`"
-            }
-            is ScrapeResult.Error -> {
-                "Google Maps search me error aayi: ${result.message}"
-            }
-        }
-    }
-
-    private suspend fun handleExplicitMemoryCommand(prompt: String): String? {
-        val lower = prompt.lowercase(java.util.Locale.ROOT).trim()
-        if (lower.startsWith("memory search ") || lower.startsWith("search memory ")) {
-            val q = prompt.substringAfter("memory ").substringAfter("search ").trim()
-            return okfTools.memorySearch(q)
-        }
-        if (lower == "memory list" || lower == "list memory" || lower == "list memories") {
-            return okfTools.memoryList()
-        }
-        return null
-    }
-
-    fun searchGoogleMaps(query: String, limit: Int = 15, onResult: ((ScrapeResult) -> Unit)? = null) {
-        val parsed = GoogleMapsQueryParser.parse(query).copy(limit = limit)
-        mapsJobManager.startSearchJob(parsed, onResult)
-    }
-
     override fun onCleared() {
         super.onCleared()
+        commandPipeline.cancelAllActiveWork()
         voiceEngine.stop()
+        voiceEngine.shutdown()
         proactiveController.shutdown()
+        memoryEngine.shutdown()
+        commandRouter.shutdown()
     }
 }

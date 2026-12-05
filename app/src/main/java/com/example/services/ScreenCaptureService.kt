@@ -1,5 +1,6 @@
 package com.example.services
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -140,7 +141,10 @@ class ScreenCaptureService : Service(), ComponentCallbacks2 {
         if (action == ACTION_START) {
             // Enter foreground immediately before inspecting extras so Android 14+ never throws
             // ForegroundServiceDidNotStartInTimeException even if token extraction fails.
-            startForegroundWithNotification()
+            if (!startForegroundWithNotification()) {
+                stopSelfCleanly()
+                return START_NOT_STICKY
+            }
 
             val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
             val resultData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -217,14 +221,26 @@ class ScreenCaptureService : Service(), ComponentCallbacks2 {
             .build()
     }
 
-    private fun startForegroundWithNotification() {
+    private fun startForegroundWithNotification(): Boolean {
         val notification = buildForegroundNotification()
         val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         } else {
             0
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+        return try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+            true
+        } catch (e: Exception) {
+            val reason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                "Android blocked screen-share foreground service from the background."
+            } else {
+                "Screen-share foreground permission failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+            Log.e(TAG, reason, e)
+            ScreenShareManager.reportServiceError(reason, isFatal = true)
+            false
+        }
     }
 
     private fun updateNotificationOnly() {

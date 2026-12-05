@@ -1,6 +1,7 @@
 package com.example.visual
 
 import android.animation.ValueAnimator
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -188,10 +189,14 @@ class JarvisOverlayService : Service() {
         try {
             startOverlayForegroundNotification()
         } catch (e: Exception) {
-            Log.e(TAG, "Foreground notification failed: ${e.message}", e)
-            JarvisOverlayController.reportOverlayError(
-                message = "Could not start overlay foreground notification: ${e.localizedMessage ?: "error"}"
-            )
+            val message = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                "Android blocked starting the floating overlay from the background. Open Kavya first and re-enable the orb."
+            } else {
+                "Could not start overlay foreground notification: ${e.localizedMessage ?: e.javaClass.simpleName}"
+            }
+            Log.e(TAG, message, e)
+            AppPreferences.setFloatingOrbEnabled(this, false)
+            JarvisOverlayController.reportOverlayError(message = message)
             stopSelf()
             return START_NOT_STICKY
         }

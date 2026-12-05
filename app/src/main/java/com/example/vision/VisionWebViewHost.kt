@@ -118,7 +118,7 @@ fun VisionWebViewHost(
             .build()
     }
 
-    val bridge = remember(context, controller) {
+    val bridge: VisionJsBridge = remember(context, controller) {
         VisionJsBridge(
             techDownloadManager = VisionTechnologyDownloadManager.getInstance(context),
             controller = controller,

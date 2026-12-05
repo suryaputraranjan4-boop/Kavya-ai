@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -151,18 +152,11 @@ class ModelDownloadCoordinator private constructor(private val appContext: Conte
         }
     }
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val httpClient = com.example.ai.OfflinePrivacyGuard.registerCloudClient(
-        OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(90, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .addInterceptor(com.example.ai.StrictOfflineInterceptor(appContext, operationTag = "ModelDownloadCoordinator"))
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .retryOnConnectionFailure(true)
-            .build()
-    )
+    private val scopeJob = SupervisorJob()
+    private val scope = CoroutineScope(Dispatchers.IO + scopeJob)
+    private val unifiedEngine: UnifiedDownloadEngine by lazy { UnifiedDownloadEngine.getInstance(appContext) }
+    private val httpClient: OkHttpClient
+        get() = unifiedEngine.httpClient
 
     private val _states = MutableStateFlow<Map<String, ModelDownloadProgressState>>(emptyMap())
     val states: StateFlow<Map<String, ModelDownloadProgressState>> = _states.asStateFlow()
@@ -171,6 +165,7 @@ class ModelDownloadCoordinator private constructor(private val appContext: Conte
     private val pausedByUser = ConcurrentHashMap<String, Boolean>()
     private val downloadQueue = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private var networkCallbackRegistered = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     init {
         refreshAllStates()
@@ -267,15 +262,8 @@ class ModelDownloadCoordinator private constructor(private val appContext: Conte
             .sumOf { it.length() }
     }
 
-    fun getAvailableDiskBytes(): Long {
-        return try {
-            val dir = GemmaModelManager.getModelDirectory(appContext)
-            val stat = StatFs(dir.absolutePath)
-            stat.availableBytes
-        } catch (_: Throwable) {
-            Long.MAX_VALUE
-        }
-    }
+    fun getAvailableDiskBytes(): Long =
+        unifiedEngine.availableStorageBytes(GemmaModelManager.getModelDirectory(appContext))
 
     fun previewBatchBudget(
         modelIds: List<String>,
@@ -510,8 +498,44 @@ class ModelDownloadCoordinator private constructor(private val appContext: Conte
             val job = scope.launch {
                 try {
                     executeModelDownload(desc)
+                } catch (ce: CancellationException) {
+                    if (pausedByUser[nextId] != true) {
+                        val baseDir = GemmaModelManager.getModelDirectory(appContext)
+                        desc.manifest.artifacts.forEach { spec ->
+                            unifiedEngine.cleanupPartFile(File(baseDir, "${spec.relativePath}.part"))
+                            unifiedEngine.cleanupPartFile(File(baseDir, "${spec.relativePath}.zip.part"))
+                        }
+                    }
+                    throw ce
+                } catch (e: Exception) {
+                    Log.e(TAG, "Unexpected error downloading $nextId: ${e.message}", e)
+                    updateModelState(nextId) {
+                        it.copy(
+                            state = ModelLifecycleState.ERROR,
+                            speedBytesPerSec = 0L,
+                            errorMessage = e.localizedMessage ?: "Download failed",
+                            statusMessage = e.localizedMessage ?: "Download failed"
+                        )
+                    }
                 } finally {
                     activeJobs.remove(nextId)
+                    // Guarantee no model remains stuck in an active transfer state after its coroutine ends.
+                    val st = getState(nextId).state
+                    if (st in listOf(
+                            ModelLifecycleState.DOWNLOAD_QUEUED,
+                            ModelLifecycleState.DOWNLOADING,
+                            ModelLifecycleState.RESUMING,
+                            ModelLifecycleState.VERIFYING
+                        )
+                    ) {
+                        if (pausedByUser[nextId] == true) {
+                            updateModelState(nextId) {
+                                it.copy(state = ModelLifecycleState.PAUSED, speedBytesPerSec = 0L)
+                            }
+                        } else {
+                            refreshAllStates()
+                        }
+                    }
                     pumpQueue()
                 }
             }
@@ -1228,7 +1252,7 @@ class ModelDownloadCoordinator private constructor(private val appContext: Conte
         if (networkCallbackRegistered) return
         try {
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     val toResume = _states.value.values
                         .filter { it.state == ModelLifecycleState.PAUSED && it.autoResumePending }
@@ -1237,11 +1261,28 @@ class ModelDownloadCoordinator private constructor(private val appContext: Conte
                         startOrResumeBatch(toResume)
                     }
                 }
-            })
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
             networkCallbackRegistered = true
         } catch (t: Throwable) {
             Log.w(TAG, "Connectivity callback registration unavailable: ${t.message}")
         }
+    }
+
+    fun shutdown() {
+        downloadQueue.clear()
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
+        networkCallback?.let { cb ->
+            try {
+                val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            } catch (_: Throwable) {}
+            networkCallback = null
+            networkCallbackRegistered = false
+        }
+        scope.cancel()
     }
 
     private fun updateModelState(

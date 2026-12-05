@@ -263,18 +263,6 @@ fun KavyaSideMenu(
                             isSelected = currentRoute == "memory",
                             onClick = { navigateTo(navController, drawerState, scope, "memory") }
                         )
-                        DrawerItemGlass(
-                            icon = Icons.Default.MusicNote,
-                            label = "Media & Music",
-                            isSelected = currentRoute == "music",
-                            onClick = { navigateTo(navController, drawerState, scope, "music") }
-                        )
-                        DrawerItemGlass(
-                            icon = Icons.Default.AutoGraph,
-                            label = "Kavya Evolution",
-                            isSelected = currentRoute == "evolution",
-                            onClick = { navigateTo(navController, drawerState, scope, "evolution") }
-                        )
                     }
                 }
 

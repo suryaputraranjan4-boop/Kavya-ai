@@ -16,9 +16,6 @@ import com.example.data.AutomationFailureDao
 import com.example.data.AutomationFailureEntity
 import com.example.memory.okf.OkfMemoryRepository
 import com.example.memory.okf.OkfMemoryTools
-import com.example.scraper.maps.GoogleMapsQueryParser
-import com.example.scraper.maps.GoogleMapsScraperClient
-import com.example.scraper.maps.ScrapeResult
 import com.example.services.KavyaAccessibilityService
 import com.example.state.KavyaStateManager
 import com.example.state.TaskState
@@ -947,43 +944,43 @@ class AndroidAgent(
         }
     }
 
-    private suspend fun handleGoogleMapsSearch(step: TaskStep): StepExecutionResult = withContext(Dispatchers.IO) {
-        val query = GoogleMapsQueryParser.parse(step.param)
-        val client = GoogleMapsScraperClient(context)
-        when (val res = client.searchBusinesses(query)) {
-            is ScrapeResult.Success -> {
-                val preview = res.businesses.take(5).joinToString("\n") { "• ${it.name} (${it.category}) - ⭐ ${it.rating} | ${it.phone}" }
-                StepExecutionResult(
-                    stepId = step.id,
-                    success = true,
-                    actionType = UniversalActionType.GOOGLE_MAPS_SEARCH,
-                    output = "Found ${res.businesses.size} businesses for '${query.toSearchTerm()}':\n$preview"
-                )
+    private suspend fun handleGoogleMapsSearch(step: TaskStep): StepExecutionResult = withContext(Dispatchers.Main) {
+        val query = step.param.trim()
+        if (query.isBlank()) {
+            return@withContext StepExecutionResult(
+                stepId = step.id,
+                success = false,
+                actionType = UniversalActionType.GOOGLE_MAPS_SEARCH,
+                output = "Missing search query for Google Maps."
+            )
+        }
+        return@withContext try {
+            val encoded = Uri.encode(query)
+            val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            is ScrapeResult.EmptyResult -> {
-                StepExecutionResult(
-                    stepId = step.id,
-                    success = true,
-                    actionType = UniversalActionType.GOOGLE_MAPS_SEARCH,
-                    output = "No businesses found for '${query.toSearchTerm()}'"
-                )
+            if (mapIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(mapIntent)
+            } else {
+                val webIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://www.google.com/maps/search/?api=1&query=$encoded")
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                context.startActivity(webIntent)
             }
-            is ScrapeResult.ServiceUnavailable -> {
-                StepExecutionResult(
-                    stepId = step.id,
-                    success = false,
-                    actionType = UniversalActionType.GOOGLE_MAPS_SEARCH,
-                    output = res.error
-                )
-            }
-            is ScrapeResult.Error -> {
-                StepExecutionResult(
-                    stepId = step.id,
-                    success = false,
-                    actionType = UniversalActionType.GOOGLE_MAPS_SEARCH,
-                    output = res.message
-                )
-            }
+            StepExecutionResult(
+                stepId = step.id,
+                success = true,
+                actionType = UniversalActionType.GOOGLE_MAPS_SEARCH,
+                output = "Opened Google Maps search for '$query'."
+            )
+        } catch (e: Exception) {
+            StepExecutionResult(
+                stepId = step.id,
+                success = false,
+                actionType = UniversalActionType.GOOGLE_MAPS_SEARCH,
+                output = "Could not open Google Maps: ${e.message}"
+            )
         }
     }
 

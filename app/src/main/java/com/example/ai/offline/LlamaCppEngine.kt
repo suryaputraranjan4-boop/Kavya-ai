@@ -1,5 +1,6 @@
 package com.example.ai.offline
 
+import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.graphics.Rect
 import com.example.orchestrator.ScreenTextSanitizer
@@ -46,6 +47,12 @@ class LlamaCppEngine private constructor() {
     companion object {
         const val SMOLVLM2_MAX_LONGEST_EDGE = 1152
         const val SMOLVLM2_PATCH_SIZE = 384
+        const val MOBILE_DEFAULT_CONTEXT = 2048
+        const val MOBILE_MAX_CONTEXT = 4096
+        const val MOBILE_MAX_THREADS = 4
+
+        fun recommendedMobileThreads(): Int =
+            (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, MOBILE_MAX_THREADS)
 
         @Volatile private var instance: LlamaCppEngine? = null
         @Volatile private var isNativeLoaded = false
@@ -370,8 +377,8 @@ class LlamaCppEngine private constructor() {
     suspend fun loadMultimodalModel(
         modelFile: File,
         mmprojFile: File,
-        contextSize: Int = 4096,
-        threads: Int = 4
+        contextSize: Int = MOBILE_DEFAULT_CONTEXT,
+        threads: Int = recommendedMobileThreads()
     ): Result<Unit> = withContext(Dispatchers.IO) {
         synchronized(nativeLock) {
             if (!modelFile.exists() || !modelFile.isFile) {
@@ -402,11 +409,13 @@ class LlamaCppEngine private constructor() {
                 )
             }
 
+            val safeCtx = contextSize.coerceIn(1024, MOBILE_MAX_CONTEXT)
+            val safeThreads = threads.coerceIn(1, MOBILE_MAX_THREADS)
             val handle = nativeLoadMultimodal(
                 modelFile.absolutePath,
                 mmprojFile.absolutePath,
-                contextSize,
-                threads
+                safeCtx,
+                safeThreads
             )
             if (handle == 0L) {
                 return@withContext Result.failure(
@@ -467,6 +476,12 @@ class LlamaCppEngine private constructor() {
 
     fun unloadMultimodalModel() {
         release()
+    }
+
+    fun onTrimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            release()
+        }
     }
 
     fun release() {

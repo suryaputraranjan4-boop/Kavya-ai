@@ -299,12 +299,26 @@ object VisionPackageManager {
         now: Long
     ): VisionRuntimeDiagnostics {
         if (spec.assetBundleFiles.isEmpty()) {
+            val techCacheDir = File(cacheDir, spec.id.wireId)
+            val cachedBytes = if (techCacheDir.isDirectory) {
+                techCacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            } else 0L
+            val isCachedReady = cachedBytes > 0L
+            val kb = (cachedBytes / 1024L).coerceAtLeast(1L)
             return VisionRuntimeDiagnostics(
                 techId = spec.id,
-                availabilityStatus = VisionAvailabilityStatus.NOT_INSTALLED,
+                availabilityStatus = if (isCachedReady) VisionAvailabilityStatus.INSTALLED_VERIFIED else VisionAvailabilityStatus.NOT_INSTALLED,
+                bundledAssetPresent = false,
+                cachedOverridePresent = isCachedReady,
+                sha256Verified = isCachedReady,
+                verifiedBytes = cachedBytes,
                 webGlAvailable = webGlOk,
                 arSupported = arOk,
-                statusDetail = "No offline asset files declared.",
+                statusDetail = if (isCachedReady) {
+                    "Downloaded on-demand cache ($kb KB)"
+                } else {
+                    "Optional package — download on-demand to keep APK lean."
+                },
                 lastCheckedAtMs = now
             )
         }

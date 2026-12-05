@@ -88,9 +88,9 @@ class VisionEcosystemTest {
         val diagMap = VisionPackageManager.verifyAllAsync(ctx)
         assertEquals(16, diagMap.size)
 
-        // All 14 local JS/WebView engines must genuinely exist in assets & match SHA-256 manifest
-        val offlineIds = VisionTechId.entries.filter { it != VisionTechId.TRIPO_SR && it != VisionTechId.MANIM }
-        offlineIds.forEach { id ->
+        // Lightweight bundled engines (D3.js and GSAP) must genuinely exist in assets & match SHA-256 manifest
+        val bundledIds = setOf(VisionTechId.D3_JS, VisionTechId.GSAP)
+        bundledIds.forEach { id ->
             val diag = diagMap[id]!!
             assertEquals(
                 "Expected INSTALLED_VERIFIED for $id but got ${diag.availabilityStatus} (${diag.statusDetail})",
@@ -99,6 +99,19 @@ class VisionEcosystemTest {
             )
             assertTrue("Missing SHA verification for $id", diag.sha256Verified)
             assertTrue("Expected non-zero verified bytes for $id", diag.verifiedBytes > 10_000L)
+        }
+
+        // Heavy WebView engines are on-demand cached (not pre-bundled into APK) -> truthfully report NOT_INSTALLED until downloaded
+        val onDemandIds = VisionTechId.entries.filter {
+            it !in bundledIds && it != VisionTechId.TRIPO_SR && it != VisionTechId.MANIM
+        }
+        onDemandIds.forEach { id ->
+            val diag = diagMap[id]!!
+            assertEquals(
+                "Expected NOT_INSTALLED for on-demand engine $id",
+                VisionAvailabilityStatus.NOT_INSTALLED,
+                diag.availabilityStatus
+            )
         }
 
         // Python workers must truthfully report BACKEND_REQUIRED when unconfigured

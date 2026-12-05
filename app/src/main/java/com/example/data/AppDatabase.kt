@@ -13,9 +13,6 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MessageEntity::class,
         MemoryEntity::class,
         AutomationFailureEntity::class,
-        com.example.evolution.EvolutionHistoryEntity::class,
-        com.example.evolution.EvolutionReportEntity::class,
-        com.example.evolution.EvolutionUpgradeEntity::class,
         DurableTaskEntity::class,
         DurableTaskStepEntity::class,
         ScheduledTaskEntity::class,
@@ -27,14 +24,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         com.example.kucp.storage.KucpWorkflowRunEntity::class,
         com.example.kucp.storage.KucpAuditEventEntity::class
     ],
-    version = 6,
-    exportSchema = false
+    version = 7,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun memoryDao(): MemoryDao
     abstract fun automationFailureDao(): AutomationFailureDao
-    abstract fun evolutionDao(): com.example.evolution.EvolutionDao
     abstract fun taskDao(): TaskDao
     abstract fun kucpDao(): com.example.kucp.storage.KucpDao
 
@@ -104,6 +100,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS evolution_history")
+                db.execSQL("DROP TABLE IF EXISTS evolution_reports")
+                db.execSQL("DROP TABLE IF EXISTS evolution_upgrades")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -111,7 +115,14 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "kavya_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .build()
                 INSTANCE = instance
                 instance

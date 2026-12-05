@@ -40,9 +40,7 @@ fun AppNavGraph(
         
         // Sub-screens
         composable("routines") { RoutinesScreen(navController, viewModel) }
-        composable("music") { MusicScreen(navController, viewModel) }
         composable("memory") { MemoryScreen(navController, viewModel) }
-        composable("evolution") { EvolutionScreen(navController) }
         
         // Settings Sub-screens
         composable("permissions") { PermissionsScreen(navController) }

@@ -1,6 +1,8 @@
 package com.example.services
 
 import android.Manifest
+import android.app.ActivityManager
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,17 +14,20 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.agent.MicrophoneEngine
 import com.example.utils.AppPreferences
+import com.example.visual.JarvisOverlayController
 
 /**
  * Foreground Service controlling background audio capture lifecycle.
  *
- * Guarantees compliance with Android 14+ foreground microphone service policies.
+ * Guarantees compliance with Android 14–16 foreground microphone service policies.
  * Delegates physical recording exclusively to [MicrophoneEngine].
  */
 class KavyaVoiceService : Service() {
@@ -38,9 +43,27 @@ class KavyaVoiceService : Service() {
         const val ACTION_WAKE = "com.example.action.WAKE_MIC"
         const val ACTION_TOGGLE = "com.example.action.TOGGLE_MIC"
 
+        fun canStartMicrophoneForegroundService(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+            val appProcessInfo = ActivityManager.RunningAppProcessInfo()
+            ActivityManager.getMyMemoryState(appProcessInfo)
+            val isForegroundProcess =
+                appProcessInfo.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+            if (isForegroundProcess) return true
+            val hasVisibleOverlay = Settings.canDrawOverlays(context) &&
+                JarvisOverlayController.isOverlayRunning.value
+            return hasVisibleOverlay
+        }
+
         fun startService(context: Context) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 Log.w(TAG, "Refusing to start KavyaVoiceService: RECORD_AUDIO permission not granted.")
+                AppPreferences.setMicEnabled(context, false)
+                AppPreferences.setKavyaState(context, "OFF")
+                return
+            }
+            if (!canStartMicrophoneForegroundService(context)) {
+                Log.w(TAG, "Refusing background microphone FGS start on Android 12+: app is not foreground and no overlay is active.")
                 AppPreferences.setMicEnabled(context, false)
                 AppPreferences.setKavyaState(context, "OFF")
                 return
@@ -57,7 +80,11 @@ class KavyaVoiceService : Service() {
                     context.startService(intent)
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to start KavyaVoiceService: ${e.message}")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                    Log.e(TAG, "Android blocked background microphone FGS start: ${e.message}")
+                } else {
+                    Log.e(TAG, "Failed to start KavyaVoiceService (${e.javaClass.simpleName}): ${e.message}")
+                }
                 AppPreferences.setMicEnabled(context, false)
                 AppPreferences.setKavyaState(context, "OFF")
             }
@@ -106,7 +133,7 @@ class KavyaVoiceService : Service() {
 
         if (action == ACTION_STOP) {
             MicrophoneEngine.getInstance(this).stopListening()
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -121,13 +148,18 @@ class KavyaVoiceService : Service() {
 
         val notification = buildNotification()
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else {
-                startForeground(NOTIFICATION_ID, notification)
+                0
             }
-        } catch (se: SecurityException) {
-            Log.e(TAG, "SecurityException starting microphone foreground service: ${se.message}")
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+        } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                Log.e(TAG, "ForegroundServiceStartNotAllowedException for microphone FGS: ${e.message}")
+            } else {
+                Log.e(TAG, "Failed entering microphone foreground service (${e.javaClass.simpleName}): ${e.message}")
+            }
             AppPreferences.setMicEnabled(this, false)
             AppPreferences.setKavyaState(this, "OFF")
             stopSelf(startId)
@@ -143,7 +175,7 @@ class KavyaVoiceService : Service() {
                     Log.e(TAG, "Microphone failed to start; stopping foreground service instead of leaving a false listening state.")
                     AppPreferences.setMicEnabled(this, false)
                     AppPreferences.setKavyaState(this, "OFF")
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
@@ -153,7 +185,7 @@ class KavyaVoiceService : Service() {
             }
             ACTION_STOP -> {
                 micEngine.stopListening()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
             ACTION_TOGGLE -> {
@@ -163,12 +195,13 @@ class KavyaVoiceService : Service() {
                         Log.e(TAG, "Microphone toggle start failed; stopping foreground service.")
                         AppPreferences.setMicEnabled(this, false)
                         AppPreferences.setKavyaState(this, "OFF")
-                        stopForeground(true)
+                        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                         stopSelf(startId)
                         return START_NOT_STICKY
                     }
                 } else {
                     micEngine.stopListening()
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
             }

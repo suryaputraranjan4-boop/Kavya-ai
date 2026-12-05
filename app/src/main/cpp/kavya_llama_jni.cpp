@@ -2,12 +2,60 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 #include "llama.h"
 #include "mtmd.h"
 #include "mtmd-helper.h"
+
+namespace {
+constexpr int32_t kMinMobileCtx = 512;
+constexpr int32_t kDefaultMobileCtx = 2048;
+constexpr int32_t kMaxMobileCtx = 4096;
+constexpr int32_t kMaxMobileThreads = 4;
+constexpr uint32_t kMaxTextBatch = 256u;
+constexpr uint32_t kMaxMultimodalBatch = 512u;
+constexpr int32_t kMaxMobileImageTokens = 512;
+
+struct LlamaContextDeleter {
+    void operator()(llama_context *ctx) const noexcept {
+        if (ctx) llama_free(ctx);
+    }
+};
+struct LlamaSamplerDeleter {
+    void operator()(llama_sampler *sampler) const noexcept {
+        if (sampler) llama_sampler_free(sampler);
+    }
+};
+struct MtmdBitmapDeleter {
+    void operator()(mtmd_bitmap *bmp) const noexcept {
+        if (bmp) mtmd_bitmap_free(bmp);
+    }
+};
+struct MtmdChunksDeleter {
+    void operator()(mtmd_input_chunks *chunks) const noexcept {
+        if (chunks) mtmd_input_chunks_free(chunks);
+    }
+};
+struct LlamaBatchGuard {
+    llama_batch batch;
+    bool valid = false;
+    explicit LlamaBatchGuard(int32_t n_tokens, int32_t embd, int32_t n_seq_max)
+            : batch(llama_batch_init(n_tokens, embd, n_seq_max)), valid(true) {}
+    ~LlamaBatchGuard() {
+        if (valid) llama_batch_free(batch);
+    }
+    LlamaBatchGuard(const LlamaBatchGuard &) = delete;
+    LlamaBatchGuard &operator=(const LlamaBatchGuard &) = delete;
+};
+
+using ScopedLlamaContext = std::unique_ptr<llama_context, LlamaContextDeleter>;
+using ScopedLlamaSampler = std::unique_ptr<llama_sampler, LlamaSamplerDeleter>;
+using ScopedMtmdBitmap = std::unique_ptr<mtmd_bitmap, MtmdBitmapDeleter>;
+using ScopedMtmdChunks = std::unique_ptr<mtmd_input_chunks, MtmdChunksDeleter>;
+} // namespace
 
 static std::once_flag gLlamaBackendOnce;
 
@@ -21,8 +69,8 @@ struct KavyaLlamaHandle {
     llama_model * model = nullptr;
     mtmd_context * mtmdCtx = nullptr;
     std::string mmprojPath;
-    int32_t configuredCtx = 4096;
-    int32_t configuredThreads = 4;
+    int32_t configuredCtx = kDefaultMobileCtx;
+    int32_t configuredThreads = kMaxMobileThreads;
 };
 
 static bool verifyGgufFileHeader(const std::string &path) {
@@ -53,10 +101,11 @@ static std::string runLlamaCompletion(
     if (!handle || !handle->model || prompt.empty()) return "";
 
     const llama_vocab *vocab = llama_model_get_vocab(handle->model);
+    if (!vocab) return "";
 
     const int nPrompt = -llama_tokenize(
             vocab, prompt.c_str(), prompt.size(), nullptr, 0, true, true);
-    if (nPrompt <= 0 || nPrompt > 4096) return "";
+    if (nPrompt <= 0 || nPrompt > kMaxMobileCtx) return "";
 
     std::vector<llama_token> promptTokens(nPrompt);
     if (llama_tokenize(
@@ -67,27 +116,33 @@ static std::string runLlamaCompletion(
 
     llama_context_params ctxParams = llama_context_default_params();
     const uint32_t requestedCtx = llama_model_n_ctx_train(handle->model);
-    const uint32_t capCtx = static_cast<uint32_t>(std::max(512, handle->configuredCtx));
+    const uint32_t capCtx = static_cast<uint32_t>(
+            std::clamp(handle->configuredCtx, kMinMobileCtx, kMaxMobileCtx));
     const uint32_t contextSize = std::max<uint32_t>(
-            512u,
+            static_cast<uint32_t>(kMinMobileCtx),
             std::min<uint32_t>(requestedCtx ? requestedCtx : capCtx, capCtx));
     if (static_cast<uint32_t>(nPrompt + 64) > contextSize) return "";
-    ctxParams.n_ctx = contextSize;
-    ctxParams.n_batch = std::min<uint32_t>(ctxParams.n_ctx, 512u);
-    ctxParams.n_threads = std::max(1, handle->configuredThreads);
-    ctxParams.n_threads_batch = std::max(1, handle->configuredThreads);
 
-    llama_context *ctx = llama_init_from_model(handle->model, ctxParams);
+    const int32_t safeThreads = std::clamp(handle->configuredThreads, 1, kMaxMobileThreads);
+    ctxParams.n_ctx = contextSize;
+    ctxParams.n_batch = std::min<uint32_t>(ctxParams.n_ctx, kMaxTextBatch);
+    ctxParams.n_ubatch = ctxParams.n_batch;
+    ctxParams.n_threads = safeThreads;
+    ctxParams.n_threads_batch = safeThreads;
+
+    ScopedLlamaContext ctx(llama_init_from_model(handle->model, ctxParams));
     if (!ctx) return "";
 
     auto samplerParams = llama_sampler_chain_default_params();
-    llama_sampler *sampler = llama_sampler_chain_init(samplerParams);
-    llama_sampler_chain_add(sampler, llama_sampler_init_min_p(0.05f, 1));
-    llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.2f));
-    llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    ScopedLlamaSampler sampler(llama_sampler_chain_init(samplerParams));
+    if (!sampler) return "";
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_min_p(0.05f, 1));
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_temp(0.2f));
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     const int32_t maxBatch = std::max<int32_t>(1, static_cast<int32_t>(ctxParams.n_batch));
-    llama_batch batch = llama_batch_init(maxBatch, 0, 1);
+    LlamaBatchGuard batchGuard(maxBatch, 0, 1);
+    llama_batch &batch = batchGuard.batch;
 
     const int32_t totalPrompt = static_cast<int32_t>(promptTokens.size());
     for (int32_t offset = 0; offset < totalPrompt; offset += maxBatch) {
@@ -101,25 +156,23 @@ static std::string runLlamaCompletion(
             batch.seq_id[j][0] = 0;
             batch.logits[j] = (isLastChunk && j == chunkSize - 1) ? 1 : 0;
         }
-        if (llama_decode(ctx, batch) != 0) {
-            llama_batch_free(batch);
-            llama_sampler_free(sampler);
-            llama_free(ctx);
+        if (llama_decode(ctx.get(), batch) != 0) {
             return "";
         }
     }
 
     std::string output;
-    const int limit = std::max(1, std::min(static_cast<int>(maxTokens), 512));
+    const int limit = std::clamp(static_cast<int>(maxTokens), 1, 512);
     for (int i = 0; i < limit; ++i) {
-        const llama_token token = llama_sampler_sample(sampler, ctx, -1);
+        if (static_cast<uint32_t>(totalPrompt + i + 1) >= contextSize) break;
+        const llama_token token = llama_sampler_sample(sampler.get(), ctx.get(), -1);
         if (llama_vocab_is_eog(vocab, token)) break;
 
         char piece[256];
         const int n = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, true);
         if (n > 0) output.append(piece, n);
 
-        llama_sampler_accept(sampler, token);
+        llama_sampler_accept(sampler.get(), token);
 
         batch.n_tokens = 1;
         batch.token[0] = token;
@@ -128,12 +181,9 @@ static std::string runLlamaCompletion(
         batch.seq_id[0][0] = 0;
         batch.logits[0] = 1;
 
-        if (llama_decode(ctx, batch) != 0) break;
+        if (llama_decode(ctx.get(), batch) != 0) break;
     }
 
-    llama_batch_free(batch);
-    llama_sampler_free(sampler);
-    llama_free(ctx);
     return output;
 }
 
@@ -151,10 +201,10 @@ static std::string runMtmdMultimodalCompletion(
         return "";
     }
 
-    mtmd_bitmap *bmp = mtmd_bitmap_init(
+    ScopedMtmdBitmap bmp(mtmd_bitmap_init(
             static_cast<uint32_t>(width),
             static_cast<uint32_t>(height),
-            rgbData);
+            rgbData));
     if (!bmp) return "";
 
     const char *activeMarkerRaw = mtmd_get_marker(handle->mtmdCtx);
@@ -169,11 +219,8 @@ static std::string runMtmdMultimodalCompletion(
         prompt = marker + "\n" + prompt;
     }
 
-    mtmd_input_chunks *chunks = mtmd_input_chunks_init();
-    if (!chunks) {
-        mtmd_bitmap_free(bmp);
-        return "";
-    }
+    ScopedMtmdChunks chunks(mtmd_input_chunks_init());
+    if (!chunks) return "";
 
     mtmd_input_text inpText{};
     inpText.text = prompt.c_str();
@@ -181,78 +228,76 @@ static std::string runMtmdMultimodalCompletion(
     inpText.add_special = true;
     inpText.parse_special = true;
 
-    const mtmd_bitmap *bitmaps[1] = { bmp };
-    const int32_t tokRes = mtmd_tokenize(handle->mtmdCtx, chunks, &inpText, bitmaps, 1);
+    const mtmd_bitmap *bitmaps[1] = { bmp.get() };
+    const int32_t tokRes = mtmd_tokenize(handle->mtmdCtx, chunks.get(), &inpText, bitmaps, 1);
     if (tokRes != 0) {
-        mtmd_input_chunks_free(chunks);
-        mtmd_bitmap_free(bmp);
         return "";
     }
 
-    const llama_pos nPromptPos = mtmd_helper_get_n_pos(chunks);
+    const llama_pos nPromptPos = mtmd_helper_get_n_pos(chunks.get());
     const uint32_t requestedCtx = llama_model_n_ctx_train(handle->model);
-    const uint32_t capCtx = static_cast<uint32_t>(std::max(1024, handle->configuredCtx));
+    const uint32_t capCtx = static_cast<uint32_t>(
+            std::clamp(handle->configuredCtx, 1024, kMaxMobileCtx));
     const uint32_t contextSize = std::max<uint32_t>(
             1024u,
             std::min<uint32_t>(requestedCtx ? requestedCtx : capCtx, capCtx));
     if (nPromptPos <= 0 || static_cast<uint32_t>(nPromptPos + 64) > contextSize) {
-        mtmd_input_chunks_free(chunks);
-        mtmd_bitmap_free(bmp);
         return "";
     }
 
+    const int32_t safeThreads = std::clamp(handle->configuredThreads, 1, kMaxMobileThreads);
     llama_context_params ctxParams = llama_context_default_params();
     ctxParams.n_ctx = contextSize;
-    ctxParams.n_batch = std::min<uint32_t>(contextSize, 1024u);
+    ctxParams.n_batch = std::min<uint32_t>(contextSize, kMaxMultimodalBatch);
     ctxParams.n_ubatch = ctxParams.n_batch;
-    ctxParams.n_threads = std::max(1, handle->configuredThreads);
-    ctxParams.n_threads_batch = std::max(1, handle->configuredThreads);
+    ctxParams.n_threads = safeThreads;
+    ctxParams.n_threads_batch = safeThreads;
 
-    llama_context *ctx = llama_init_from_model(handle->model, ctxParams);
-    if (!ctx) {
-        mtmd_input_chunks_free(chunks);
-        mtmd_bitmap_free(bmp);
-        return "";
-    }
+    ScopedLlamaContext ctx(llama_init_from_model(handle->model, ctxParams));
+    if (!ctx) return "";
 
     llama_pos n_past = 0;
     const int32_t evalRes = mtmd_helper_eval_chunks(
             handle->mtmdCtx,
-            ctx,
-            chunks,
+            ctx.get(),
+            chunks.get(),
             /*n_past=*/0,
             /*seq_id=*/0,
             static_cast<int32_t>(ctxParams.n_batch),
             /*logits_last=*/true,
             &n_past);
 
-    mtmd_input_chunks_free(chunks);
-    mtmd_bitmap_free(bmp);
+    // Release bitmap and chunk buffers early before token decoding to reduce peak mobile RAM.
+    chunks.reset();
+    bmp.reset();
 
     if (evalRes != 0) {
-        llama_free(ctx);
         return "";
     }
 
     const llama_vocab *vocab = llama_model_get_vocab(handle->model);
+    if (!vocab) return "";
     auto samplerParams = llama_sampler_chain_default_params();
-    llama_sampler *sampler = llama_sampler_chain_init(samplerParams);
-    llama_sampler_chain_add(sampler, llama_sampler_init_min_p(0.05f, 1));
-    llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.2f));
-    llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    ScopedLlamaSampler sampler(llama_sampler_chain_init(samplerParams));
+    if (!sampler) return "";
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_min_p(0.05f, 1));
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_temp(0.2f));
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
-    llama_batch batch = llama_batch_init(1, 0, 1);
+    LlamaBatchGuard batchGuard(1, 0, 1);
+    llama_batch &batch = batchGuard.batch;
     std::string output;
-    const int limit = std::max(1, std::min(static_cast<int>(maxTokens), 512));
+    const int limit = std::clamp(static_cast<int>(maxTokens), 1, 512);
     for (int i = 0; i < limit; ++i) {
-        const llama_token token = llama_sampler_sample(sampler, ctx, -1);
+        if (static_cast<uint32_t>(n_past + 1) >= contextSize) break;
+        const llama_token token = llama_sampler_sample(sampler.get(), ctx.get(), -1);
         if (llama_vocab_is_eog(vocab, token)) break;
 
         char piece[256];
         const int n = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, true);
         if (n > 0) output.append(piece, n);
 
-        llama_sampler_accept(sampler, token);
+        llama_sampler_accept(sampler.get(), token);
 
         batch.n_tokens = 1;
         batch.token[0] = token;
@@ -261,12 +306,9 @@ static std::string runMtmdMultimodalCompletion(
         batch.seq_id[0][0] = 0;
         batch.logits[0] = 1;
 
-        if (llama_decode(ctx, batch) != 0) break;
+        if (llama_decode(ctx.get(), batch) != 0) break;
     }
 
-    llama_batch_free(batch);
-    llama_sampler_free(sampler);
-    llama_free(ctx);
     return output;
 }
 
@@ -286,6 +328,8 @@ Java_com_example_ai_offline_LlamaCppEngine_nativeLoad(
 
     auto *handle = new KavyaLlamaHandle();
     handle->model = model;
+    handle->configuredCtx = kDefaultMobileCtx;
+    handle->configuredThreads = kMaxMobileThreads;
     return reinterpret_cast<jlong>(handle);
 }
 
@@ -310,16 +354,16 @@ Java_com_example_ai_offline_LlamaCppEngine_nativeLoadMultimodal(
     llama_model *model = llama_model_load_from_file(mPath.c_str(), params);
     if (!model) return 0;
 
-    const int32_t clampedThreads = std::max(1, std::min(static_cast<int>(threads), 8));
+    const int32_t clampedThreads = std::clamp(static_cast<int32_t>(threads), 1, kMaxMobileThreads);
     mtmd_context_params mparams = mtmd_context_params_default();
     mparams.use_gpu = false;
     mparams.print_timings = false;
     mparams.n_threads = clampedThreads;
     mparams.warmup = true;
     const mtmd_memory_usage memUsage = mtmd_get_memory_usage(pPath.c_str(), mparams);
-    if (memUsage.use_non_causal && memUsage.image_max_tokens > 1024) {
-        mparams.image_max_tokens = 1024;
-        mparams.image_min_tokens = std::min(mparams.image_min_tokens, 1024);
+    if (memUsage.use_non_causal && memUsage.image_max_tokens > kMaxMobileImageTokens) {
+        mparams.image_max_tokens = kMaxMobileImageTokens;
+        mparams.image_min_tokens = std::min(mparams.image_min_tokens, kMaxMobileImageTokens);
     }
 
     mtmd_context *mtmdCtx = mtmd_init_from_file(pPath.c_str(), model, mparams);
@@ -333,7 +377,7 @@ Java_com_example_ai_offline_LlamaCppEngine_nativeLoadMultimodal(
     handle->model = model;
     handle->mtmdCtx = mtmdCtx;
     handle->mmprojPath = pPath;
-    handle->configuredCtx = std::max(1024, static_cast<int>(contextSize));
+    handle->configuredCtx = std::clamp(static_cast<int32_t>(contextSize), 1024, kMaxMobileCtx);
     handle->configuredThreads = clampedThreads;
     return reinterpret_cast<jlong>(handle);
 }

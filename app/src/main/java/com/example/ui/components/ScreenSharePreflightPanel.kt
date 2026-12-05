@@ -37,7 +37,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.example.ai.tts.IndicTinyTtsModelManager
 import com.example.ai.tts.ModelDownloadStatus
 import com.example.services.KavyaAccessibilityService
 import com.example.services.ScreenShareManager
@@ -233,9 +232,9 @@ object ScreenSharePreflightEvaluator {
             ),
             PreflightCheckItem(
                 id = PreflightCheckId.VOICE_MODEL,
-                title = "Optional offline voice model (Indic Tiny TTS)",
+                title = "Voice synthesis engine",
                 purpose = voiceModelProgressText.ifBlank {
-                    "Optional offline Hindi ONNX voice (~91 MB). Gemini Voice is active by default and does not require any download."
+                    "Gemini Voice with built-in offline Android System TTS fallback is ready out of the box (no downloads required)."
                 },
                 isRequired = false,
                 status = voiceCheckStatus,
@@ -315,16 +314,10 @@ fun rememberScreenSharePreflightSnapshot(
     shareState: ScreenShareManager.ScreenShareState
 ): Pair<PreflightSnapshot, () -> Unit> {
     val context = LocalContext.current
-    val indicModelManager = remember { IndicTinyTtsModelManager.getInstance(context) }
-    val modelStatus by indicModelManager.status.collectAsState()
-    val modelProgress by indicModelManager.downloadProgress.collectAsState()
-    val modelProgressText by indicModelManager.progressText.collectAsState()
-
     var refreshTick by remember { mutableIntStateOf(0) }
 
     val refresh: () -> Unit = remember {
         {
-            indicModelManager.checkInstalledState()
             refreshTick++
         }
     }
@@ -333,20 +326,14 @@ fun rememberScreenSharePreflightSnapshot(
         refresh()
     }
 
-    val snapshot = remember(
-        refreshTick,
-        shareState,
-        modelStatus,
-        modelProgress,
-        modelProgressText
-    ) {
+    val snapshot = remember(refreshTick, shareState) {
         ScreenSharePreflightEvaluator.inspect(
             context = context,
             shareState = shareState,
-            modelStatus = modelStatus,
-            modelReadyOnDisk = indicModelManager.isModelReady(),
-            modelProgress = modelProgress,
-            modelProgressText = modelProgressText
+            modelStatus = ModelDownloadStatus.READY,
+            modelReadyOnDisk = true,
+            modelProgress = 1f,
+            modelProgressText = "Gemini Voice + built-in offline Android System TTS ready."
         )
     }
     return snapshot to refresh
@@ -492,10 +479,6 @@ fun ScreenSharePreflightView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val indicModelManager = remember { IndicTinyTtsModelManager.getInstance(context) }
-    val modelStatus by indicModelManager.status.collectAsState()
-    val modelProgress by indicModelManager.downloadProgress.collectAsState()
-
     val (snapshot, refreshAll) = rememberScreenSharePreflightSnapshot(shareState)
 
     var requestedMicOnce by remember { mutableStateOf(false) }
@@ -549,14 +532,7 @@ fun ScreenSharePreflightView(
                 }
             }
             PreflightCheckId.VOICE_MODEL -> {
-                when (modelStatus) {
-                    ModelDownloadStatus.READY -> refreshAll()
-                    ModelDownloadStatus.DOWNLOADING -> indicModelManager.pauseDownload()
-                    ModelDownloadStatus.PAUSED -> indicModelManager.resumeDownload()
-                    ModelDownloadStatus.ERROR -> indicModelManager.redownloadModel()
-                    ModelDownloadStatus.VERIFYING -> Unit
-                    ModelDownloadStatus.NOT_DOWNLOADED -> indicModelManager.downloadAll()
-                }
+                onOpenVoiceSettings?.invoke() ?: refreshAll()
             }
             PreflightCheckId.MEDIA_PROJECTION -> {
                 if (snapshot.canStartMediaProjection) {
@@ -727,17 +703,11 @@ fun ScreenSharePreflightView(
                     val isProjectionBlocked = item.id == PreflightCheckId.MEDIA_PROJECTION && !snapshot.canStartMediaProjection
                     PreflightPermissionCard(
                         item = item,
-                        showProgressBar = item.id == PreflightCheckId.VOICE_MODEL &&
-                            (modelStatus == ModelDownloadStatus.DOWNLOADING ||
-                                modelStatus == ModelDownloadStatus.VERIFYING ||
-                                modelStatus == ModelDownloadStatus.PAUSED),
-                        progress = modelProgress,
-                        actionEnabled = !item.isSatisfied && !isProjectionBlocked &&
-                            !(item.id == PreflightCheckId.VOICE_MODEL && modelStatus == ModelDownloadStatus.VERIFYING),
-                        secondaryActionLabel = if (item.id == PreflightCheckId.VOICE_MODEL && !item.isSatisfied && onOpenVoiceSettings != null) {
-                            "Voice Studio"
-                        } else null,
-                        onSecondaryAction = onOpenVoiceSettings,
+                        showProgressBar = false,
+                        progress = 1f,
+                        actionEnabled = !item.isSatisfied && !isProjectionBlocked,
+                        secondaryActionLabel = null,
+                        onSecondaryAction = null,
                         onAction = { handleItemAction(item) }
                     )
                 }
@@ -778,12 +748,9 @@ fun ScreenSharePreflightView(
                     val isVoiceOptional = item.id == PreflightCheckId.VOICE_MODEL
                     PreflightPermissionCard(
                         item = item,
-                        showProgressBar = isVoiceOptional &&
-                            (modelStatus == ModelDownloadStatus.DOWNLOADING ||
-                                modelStatus == ModelDownloadStatus.VERIFYING ||
-                                modelStatus == ModelDownloadStatus.PAUSED),
-                        progress = if (isVoiceOptional) modelProgress else 0f,
-                        actionEnabled = !(isVoiceOptional && modelStatus == ModelDownloadStatus.VERIFYING),
+                        showProgressBar = false,
+                        progress = 1f,
+                        actionEnabled = true,
                         secondaryActionLabel = if (isVoiceOptional && onOpenVoiceSettings != null) {
                             "Voice Studio"
                         } else null,

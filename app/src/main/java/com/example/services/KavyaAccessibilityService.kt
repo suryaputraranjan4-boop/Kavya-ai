@@ -659,7 +659,7 @@ class KavyaAccessibilityService : AccessibilityService() {
         return dispatchGestureAndAwait(gesture)
     }
 
-    fun performAuthorizedType(
+    suspend fun performAuthorizedType(
         permit: com.example.orchestrator.ActionAuthorizationPermit,
         textToType: String,
         selectorHint: String = "",
@@ -694,9 +694,7 @@ class KavyaAccessibilityService : AccessibilityService() {
                 // If candidateNode is a non-editable search bar trigger (e.g. YouTube search icon or Chrome search box),
                 // click it to open the editable search input field, then set text on the newly focused editable node.
                 if (clickNode(candidateNode)) {
-                    try {
-                        Thread.sleep(260L)
-                    } catch (_: InterruptedException) {}
+                    kotlinx.coroutines.delay(260L)
                     val refreshedRoot = safeGetRootInActiveWindow()
                     if (refreshedRoot != null) {
                         val editableAfterClick = findFocusedEditableNode(refreshedRoot) ?: findSearchField(refreshedRoot)
@@ -710,9 +708,7 @@ class KavyaAccessibilityService : AccessibilityService() {
 
         // 3. Fallback: tap calibrated coordinates to focus the input field, then type into the focused editable node
         if (fallbackPoint != null && clickByCoordinates(fallbackPoint.xPx, fallbackPoint.yPx)) {
-            try {
-                Thread.sleep(280L)
-            } catch (_: InterruptedException) {}
+            kotlinx.coroutines.delay(280L)
             val refreshedRoot = safeGetRootInActiveWindow()
             if (refreshedRoot != null) {
                 val editableAfterTap = findFocusedEditableNode(refreshedRoot) ?: findSearchField(refreshedRoot)

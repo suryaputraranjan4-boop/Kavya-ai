@@ -1075,18 +1075,16 @@ object OnDeviceOcrExtractor {
      * no real pixel recognizer was run; returns empty list when bitmap is absent or use
      * `extractPixelOcrSignals(...)` for real ML Kit Latin + Devanagari extraction.
      */
-    fun extractSignals(
+    suspend fun extractSignals(
         bitmap: android.graphics.Bitmap?,
         a11yElements: List<com.example.services.KavyaAccessibilityService.InteractiveElement> = emptyList()
     ): List<OcrTextSignal> {
         if (bitmap == null || bitmap.isRecycled) return emptyList()
-        return kotlinx.coroutines.runBlocking {
-            extractPixelOcrSignals(
-                bitmap = bitmap,
-                screenWidth = bitmap.width.coerceAtLeast(1),
-                screenHeight = bitmap.height.coerceAtLeast(1)
-            )
-        }
+        return extractPixelOcrSignals(
+            bitmap = bitmap,
+            screenWidth = bitmap.width.coerceAtLeast(1),
+            screenHeight = bitmap.height.coerceAtLeast(1)
+        )
     }
 
     /**

@@ -6,8 +6,8 @@
 -dontwarn okhttp3.**
 -dontwarn retrofit2.**
 
-# Kotlinx Serialization
--keepattributes *Annotation*, InnerClasses
+# Kotlinx Serialization (scoped to @Serializable types and generated serializers only)
+-keepattributes *Annotation*, InnerClasses, Signature
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
@@ -16,10 +16,13 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep,includedescriptorclasses class com.example.**$$serializer { *; }
--keepclassmembers class com.example.** {
+-keep @kotlinx.serialization.Serializable class com.example.** {
+    *;
+}
+-keepclassmembers @kotlinx.serialization.Serializable class com.example.** {
     *** Companion;
 }
--keepclasseswithmembers class com.example.** {
+-keepclasseswithmembers @kotlinx.serialization.Serializable class com.example.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
 
@@ -30,12 +33,12 @@
     native <methods>;
 }
 
-# WebView JavascriptInterface bridges (including anonymous/inner bridge classes)
+# WebView JavascriptInterface bridges
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
 -keepattributes JavascriptInterface
--keep class com.example.vision.VisionWebViewHost$* {
+-keep class com.example.vision.VisionJsBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
 
@@ -45,11 +48,16 @@
 -keep @androidx.room.Dao interface * { *; }
 -dontwarn androidx.room.paging.**
 
-# On-device ML runtimes (ONNX Runtime, LiteRT-LM, MediaPipe, ML Kit)
--keep class ai.onnxruntime.** { *; }
+# On-device ML runtimes (keep JNI/public entry points without retaining dead internal classes)
+-keep class ai.onnxruntime.OrtEnvironment { *; }
+-keep class ai.onnxruntime.OrtSession { *; }
+-keep class ai.onnxruntime.OrtSession$* { *; }
+-keep class ai.onnxruntime.OnnxTensor { *; }
+-keep class ai.onnxruntime.OnnxValue { *; }
+-keep class ai.onnxruntime.TensorInfo { *; }
 -keep class com.google.ai.edge.litertlm.** { *; }
--keep class com.google.mediapipe.** { *; }
--keep class com.google.mlkit.** { *; }
+-keep class com.google.mediapipe.tasks.** { *; }
+-keep class com.google.mlkit.vision.text.** { *; }
 
 # Preserve source file & line numbers for crash diagnostics
 -keepattributes SourceFile,LineNumberTable

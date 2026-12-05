@@ -1,25 +1,26 @@
 package com.example.vision
 
 import android.content.Context
-import android.os.StatFs
 import android.util.Log
-import com.example.ai.RetrofitClient
+import com.example.ai.OfflinePrivacyGuard
+import com.example.ai.offline.UnifiedDownloadEngine
+import com.example.ai.offline.UnifiedDownloadRequest
+import com.example.ai.offline.UnifiedDownloadResult
 import com.example.utils.AppPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -131,11 +132,14 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
         }
     }
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scopeJob = SupervisorJob()
+    private val scope = CoroutineScope(Dispatchers.IO + scopeJob)
+    private val unifiedEngine: UnifiedDownloadEngine by lazy { UnifiedDownloadEngine.getInstance(appContext) }
     private val queueLock = Any()
     private val downloadQueue = ArrayDeque<VisionTechId>()
     private val activeJobs = ConcurrentHashMap<VisionTechId, Job>()
     private val pausedByUser = ConcurrentHashMap<VisionTechId, Boolean>()
+    private val cancelledByUser = ConcurrentHashMap<VisionTechId, Boolean>()
 
     private val _states = MutableStateFlow<Map<VisionTechId, TechnologyDownloadState>>(emptyMap())
     val states: StateFlow<Map<VisionTechId, TechnologyDownloadState>> = _states.asStateFlow()
@@ -150,19 +154,23 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
     fun getTechnologyRootDir(techId: VisionTechId): File =
         File(VisionPackageManager.getCacheDirectory(appContext), techId.wireId).apply { mkdirs() }
 
-    fun getAvailableDeviceBytes(): Long {
-        return try {
-            val stat = StatFs(appContext.filesDir.absolutePath)
-            stat.availableBytes
-        } catch (_: Throwable) {
-            2L * 1024L * 1024L * 1024L
-        }
-    }
+    fun getAvailableDeviceBytes(): Long =
+        unifiedEngine.availableStorageBytes(appContext.filesDir)
 
-    fun hasSufficientStorageFor(requiredBytes: Long): Boolean {
-        val avail = getAvailableDeviceBytes()
-        val needed = requiredBytes.coerceAtLeast(1024L * 1024L) + MIN_FREE_STORAGE_HEADROOM_BYTES
-        return avail >= needed
+    fun hasSufficientStorageFor(requiredBytes: Long): Boolean =
+        unifiedEngine.hasSufficientStorage(
+            directory = appContext.filesDir,
+            requiredBytes = requiredBytes.coerceAtLeast(1024L * 1024L),
+            headroomBytes = MIN_FREE_STORAGE_HEADROOM_BYTES
+        )
+
+    fun shutdown() {
+        synchronized(queueLock) {
+            downloadQueue.clear()
+            activeJobs.values.forEach { it.cancel(CancellationException("MANAGER_SHUTDOWN")) }
+            activeJobs.clear()
+        }
+        scope.cancel()
     }
 
     fun refreshAllStates() {
@@ -316,11 +324,29 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
      */
     fun startOrResumeDownload(techId: VisionTechId): Boolean {
         val spec = VisionTechRegistry.getSpec(techId)
+        val offlineCheck = OfflinePrivacyGuard.checkModelDownloadAllowed(
+            context = appContext,
+            modelId = spec.id.wireId,
+            url = spec.registryMetadataUrl
+        )
+        if (offlineCheck.isFailure) {
+            val msg = offlineCheck.exceptionOrNull()?.message
+                ?: "Strict Offline Mode is active; disable Strict Offline Mode to download ${spec.displayName}."
+            updateState(techId) {
+                it.copy(
+                    stage = TechnologyInstallStage.ERROR,
+                    errorMessage = msg,
+                    statusMessage = msg
+                )
+            }
+            return false
+        }
         synchronized(queueLock) {
             if (activeJobs.containsKey(techId) || downloadQueue.contains(techId)) {
                 return false
             }
             pausedByUser.remove(techId)
+            cancelledByUser.remove(techId)
             val current = _states.value[techId]
             if (current != null && current.integrityVerified && current.installedSizeBytes > 0L &&
                 current.stage != TechnologyInstallStage.ERROR
@@ -346,6 +372,14 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
      * remain individually downloadable with explicit runtime notes.
      */
     fun downloadAllSupported(): Int {
+        val offlineCheck = OfflinePrivacyGuard.checkModelDownloadAllowed(
+            context = appContext,
+            modelId = "vision_all_supported",
+            url = "https://registry.npmjs.org"
+        )
+        if (offlineCheck.isFailure) {
+            return 0
+        }
         var queued = 0
         val webSupported = VisionTechRegistry.core12Technologies.filter {
             it.downloadKind == VisionDownloadKind.NPM_WEBVIEW_PACKAGE
@@ -357,6 +391,7 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
                 val alreadyActive = activeJobs.containsKey(spec.id) || downloadQueue.contains(spec.id)
                 if (!alreadyInstalled && !alreadyActive) {
                     pausedByUser.remove(spec.id)
+                    cancelledByUser.remove(spec.id)
                     downloadQueue.addLast(spec.id)
                     updateState(spec.id) {
                         it.copy(
@@ -396,16 +431,19 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
         synchronized(queueLock) {
             downloadQueue.remove(techId)
             pausedByUser.remove(techId)
+            cancelledByUser[techId] = true
             activeJobs.remove(techId)?.cancel(CancellationException("USER_CANCELLED"))
         }
         val techDir = File(VisionPackageManager.getCacheDirectory(appContext), techId.wireId)
-        techDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }
+        techDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { unifiedEngine.cleanupPartFile(it) }
+        unifiedEngine.clearTransferRecord("vision", techId.wireId)
         refreshAllStates()
         pumpQueue()
     }
 
     fun retryDownload(techId: VisionTechId) {
         pausedByUser.remove(techId)
+        cancelledByUser.remove(techId)
         startOrResumeDownload(techId)
     }
 
@@ -555,37 +593,89 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
                 val targetFile = File(techDir, artifact.fileName)
                 val partFile = File(techDir, "${artifact.fileName}.part")
 
-                streamArtifactWithResume(
-                    techId = techId,
-                    spec = spec,
-                    resolved = resolved,
-                    artifact = artifact,
-                    partFile = partFile,
-                    priorBytes = cumulativeDownloaded,
-                    knownBatchTotal = cumulativeTotal
-                )
+                val authHeaders = buildMap {
+                    if (artifact.downloadUrl.contains("huggingface.co", ignoreCase = true)) {
+                        val hfToken = AppPreferences.getHuggingFaceApiKey(appContext).trim()
+                        if (hfToken.isNotBlank() && !AppPreferences.isPlaceholderKey(hfToken)) {
+                            put("Authorization", "Bearer $hfToken")
+                        }
+                    }
+                }
 
                 updateState(techId) {
                     it.copy(
-                        stage = TechnologyInstallStage.VERIFYING,
-                        statusMessage = "Verifying cryptographic integrity of ${artifact.fileName}..."
+                        stage = TechnologyInstallStage.DOWNLOADING,
+                        resolvedVersion = resolved.version,
+                        resolvedLicense = resolved.license,
+                        totalBytes = maxOf(cumulativeTotal, cumulativeDownloaded + artifact.sizeBytes),
+                        packageSizeBytes = if (cumulativeTotal > 0L) cumulativeTotal else it.packageSizeBytes,
+                        statusMessage = "Downloading ${artifact.fileName}..."
                     )
                 }
 
-                val (ok, algoOrError) = VisionPackageArchiveUtils.verifyArtifactIntegrity(partFile, artifact)
-                if (!ok) {
-                    partFile.delete()
-                    throw IllegalStateException(algoOrError)
-                }
+                val dlOutcome = unifiedEngine.downloadFile(
+                    request = UnifiedDownloadRequest(
+                        id = "${techId.wireId}:${artifact.fileName}",
+                        namespace = "vision",
+                        title = "${spec.displayName} (${artifact.fileName})",
+                        url = artifact.downloadUrl,
+                        destinationFile = targetFile,
+                        partFile = partFile,
+                        expectedSizeBytes = artifact.sizeBytes,
+                        expectedSha256 = artifact.sha256Hex.takeIf { it.isNotBlank() },
+                        expectedSri = artifact.sha512Sri.takeIf { it.isNotBlank() },
+                        headers = authHeaders,
+                        headroomBytes = MIN_FREE_STORAGE_HEADROOM_BYTES,
+                        maxRetries = 3
+                    ),
+                    isPaused = { pausedByUser[techId] == true },
+                    isCancelled = { cancelledByUser[techId] == true },
+                    onProgress = { written, total, _ ->
+                        val totalNow = cumulativeDownloaded + written
+                        val batchTotal = maxOf(cumulativeTotal, cumulativeDownloaded + total, totalNow)
+                        updateState(techId) {
+                            it.copy(
+                                stage = TechnologyInstallStage.DOWNLOADING,
+                                downloadedBytes = totalNow,
+                                totalBytes = batchTotal,
+                                statusMessage = "Downloading ${artifact.fileName} (${formatSize(totalNow)} / ${formatSize(batchTotal)})"
+                            )
+                        }
+                    },
+                    onVerifying = {
+                        updateState(techId) {
+                            it.copy(
+                                stage = TechnologyInstallStage.VERIFYING,
+                                statusMessage = "Verifying cryptographic integrity of ${artifact.fileName}..."
+                            )
+                        }
+                    }
+                )
 
-                if (targetFile.exists()) targetFile.delete()
-                if (!partFile.renameTo(targetFile)) {
-                    partFile.copyTo(targetFile, overwrite = true)
-                    partFile.delete()
+                when (dlOutcome) {
+                    is UnifiedDownloadResult.Success -> {
+                        // Also validate SHA-1 fallback if neither SHA-256 nor SHA-512 SRI was provided
+                        if (artifact.sha256Hex.isBlank() && artifact.sha512Sri.isBlank() && artifact.sha1Hex.isNotBlank()) {
+                            val (ok, algoOrError) = VisionPackageArchiveUtils.verifyArtifactIntegrity(targetFile, artifact)
+                            if (!ok) {
+                                targetFile.delete()
+                                throw IllegalStateException(algoOrError)
+                            }
+                        }
+                        cumulativeDownloaded += targetFile.length()
+                        if (cumulativeTotal < cumulativeDownloaded) cumulativeTotal = cumulativeDownloaded
+                        downloadedFiles.add(targetFile to artifact)
+                    }
+                    is UnifiedDownloadResult.Paused -> {
+                        throw CancellationException("USER_PAUSED")
+                    }
+                    is UnifiedDownloadResult.Cancelled -> {
+                        throw CancellationException("USER_CANCELLED")
+                    }
+                    is UnifiedDownloadResult.Failure -> {
+                        throw IllegalStateException(dlOutcome.message)
+                    }
                 }
-                cumulativeDownloaded += targetFile.length()
-                if (cumulativeTotal < cumulativeDownloaded) cumulativeTotal = cumulativeDownloaded
-                downloadedFiles.add(targetFile to artifact)
             }
 
             // Post-download installation / extraction step (separated cleanly by runtime type)
@@ -646,6 +736,9 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
         } catch (ce: CancellationException) {
             if (pausedByUser[techId] == true) {
                 Log.i(TAG, "Download paused by user for ${spec.displayName}")
+            } else {
+                val techDir = File(VisionPackageManager.getCacheDirectory(appContext), techId.wireId)
+                techDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { unifiedEngine.cleanupPartFile(it) }
             }
             throw ce
         } catch (e: Exception) {
@@ -657,6 +750,21 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
                     statusMessage = "Failed: ${e.localizedMessage ?: "Network or verification error"}"
                 )
             }
+        } finally {
+            // Guarantee no technology can remain stuck in an active transfer stage once its job terminates.
+            val currentStage = _states.value[techId]?.stage
+            if (currentStage != null && currentStage.isActiveTransfer) {
+                if (pausedByUser[techId] == true) {
+                    updateState(techId) {
+                        it.copy(
+                            stage = TechnologyInstallStage.PAUSED,
+                            statusMessage = "Paused. Tap Resume to continue."
+                        )
+                    }
+                } else {
+                    refreshAllStates()
+                }
+            }
         }
     }
 
@@ -665,7 +773,7 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
         if (url.isBlank()) return null
         val reqBuilder = Request.Builder()
             .url(url)
-            .header("User-Agent", "KavyaAI-Android/1.0")
+            .header("User-Agent", "KavyaAI-Android/2.0")
             .header("Accept", "application/json")
 
         if (url.contains("huggingface.co", ignoreCase = true)) {
@@ -675,7 +783,7 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
             }
         }
 
-        val bodyStr = RetrofitClient.okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+        val bodyStr = unifiedEngine.httpClient.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Official registry returned HTTP ${resp.code} for ${spec.packageName}")
             }
@@ -689,102 +797,6 @@ class VisionTechnologyDownloadManager private constructor(private val appContext
                 VisionPackageArchiveUtils.parsePypiManimJson(bodyStr)
             VisionDownloadKind.PYTHON_MODEL_WEIGHTS_AND_WORKER ->
                 VisionPackageArchiveUtils.parseHuggingFaceTripoSrTree(bodyStr)
-        }
-    }
-
-    private suspend fun streamArtifactWithResume(
-        techId: VisionTechId,
-        spec: VisionTechnologySpec,
-        resolved: ResolvedRegistryPackage,
-        artifact: ResolvedRemoteArtifact,
-        partFile: File,
-        priorBytes: Long,
-        knownBatchTotal: Long
-    ) {
-        val existingBytes = if (partFile.isFile) partFile.length() else 0L
-        val reqBuilder = Request.Builder()
-            .url(artifact.downloadUrl)
-            .header("User-Agent", "KavyaAI-Android/1.0")
-            .header("Accept", "*/*")
-
-        if (existingBytes > 0L) {
-            reqBuilder.header("Range", "bytes=$existingBytes-")
-        }
-        if (artifact.downloadUrl.contains("huggingface.co", ignoreCase = true)) {
-            val hfToken = AppPreferences.getHuggingFaceApiKey(appContext).trim()
-            if (hfToken.isNotBlank() && !AppPreferences.isPlaceholderKey(hfToken)) {
-                reqBuilder.header("Authorization", "Bearer $hfToken")
-            }
-        }
-
-        RetrofitClient.okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-            if (resp.code == 416 && existingBytes > 0L) {
-                // Range already satisfied on disk
-                return
-            }
-            if (!resp.isSuccessful && resp.code != 206) {
-                throw IllegalStateException("Download failed with HTTP ${resp.code} for ${artifact.fileName}")
-            }
-            val contentType = resp.header("Content-Type").orEmpty().lowercase()
-            if (contentType.contains("text/html")) {
-                throw IllegalStateException("Download URL returned HTML instead of binary for ${artifact.fileName}")
-            }
-
-            val isPartial = resp.code == 206 && existingBytes > 0L
-            val contentLength = resp.body?.contentLength() ?: -1L
-            val artifactTotal = when {
-                isPartial && contentLength > 0L -> existingBytes + contentLength
-                contentLength > 0L -> contentLength
-                artifact.sizeBytes > 0L -> artifact.sizeBytes
-                else -> 0L
-            }
-            val totalBatch = maxOf(knownBatchTotal, priorBytes + artifactTotal)
-            var currentFileBytes = if (isPartial) existingBytes else 0L
-            if (!isPartial && partFile.exists()) partFile.delete()
-
-            val body = resp.body ?: throw IllegalStateException("Empty HTTP response body for ${artifact.fileName}")
-            var lastEmitMs = 0L
-
-            updateState(techId) {
-                it.copy(
-                    stage = TechnologyInstallStage.DOWNLOADING,
-                    resolvedVersion = resolved.version,
-                    resolvedLicense = resolved.license,
-                    downloadedBytes = priorBytes + currentFileBytes,
-                    totalBytes = totalBatch,
-                    packageSizeBytes = if (totalBatch > 0L) totalBatch else it.packageSizeBytes,
-                    statusMessage = "Downloading ${artifact.fileName}..."
-                )
-            }
-
-            body.byteStream().use { input ->
-                FileOutputStream(partFile, isPartial).use { output ->
-                    val buf = ByteArray(32 * 1024)
-                    while (true) {
-                        if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
-                            throw CancellationException("Download cancelled or paused")
-                        }
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        output.write(buf, 0, n)
-                        currentFileBytes += n
-
-                        val now = System.currentTimeMillis()
-                        if (now - lastEmitMs >= 150L) {
-                            lastEmitMs = now
-                            val totalNow = priorBytes + currentFileBytes
-                            updateState(techId) {
-                                it.copy(
-                                    stage = TechnologyInstallStage.DOWNLOADING,
-                                    downloadedBytes = totalNow,
-                                    totalBytes = maxOf(totalBatch, totalNow),
-                                    statusMessage = "Downloading ${artifact.fileName} (${formatSize(totalNow)} / ${formatSize(maxOf(totalBatch, totalNow))})"
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 

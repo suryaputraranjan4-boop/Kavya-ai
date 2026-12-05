@@ -14,17 +14,31 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+
+enum class ModelDownloadStatus {
+    NOT_DOWNLOADED,
+    DOWNLOADING,
+    PAUSED,
+    VERIFYING,
+    READY,
+    ERROR
+}
 
 enum class VoiceEngine(val id: String, val displayName: String, val isOffline: Boolean) {
     GEMINI_VOICE("GEMINI_VOICE", "Gemini Voice (Default • Natural Multilingual)", false),
-    KOKORO_82M("KOKORO_82M", "Kokoro-82M Bilingual (Hindi + English Female)", true),
-    INDIC_TINY_TTS("INDIC_TINY_TTS", "Indic Tiny TTS Hindi (Optional Offline Female)", true),
-    CHATTERBOX("CHATTERBOX_HINDI", "Chatterbox Multilingual Hindi", false);
+    SYSTEM_TTS("SYSTEM_TTS", "Android System TTS (Built-in Offline Hindi + English)", true),
+    CHATTERBOX("CHATTERBOX_HINDI", "Chatterbox Multilingual Hindi (Remote)", false);
 
     companion object {
         val GEMINI_PREBUILT_VOICES: List<String> = listOf(
@@ -36,11 +50,16 @@ enum class VoiceEngine(val id: String, val displayName: String, val isOffline: B
     }
 }
 
+private data class BilingualSpeechChunk(
+    val text: String,
+    val isHindi: Boolean
+)
+
 /**
  * Centralized speech routing.
- * Defaults to Gemini Voice (with built-in Android System TTS fallback when offline or unconfigured)
- * so zero model downloads are required out of the box.
- * Preserves Strict Engine Isolation when optional local engines (Kokoro-82M / Indic Tiny TTS / Chatterbox) are selected.
+ * Uses Gemini Voice by default (with automatic built-in Android System TTS fallback when offline
+ * or unconfigured) and supports explicit offline Android System TTS or self-hosted Chatterbox TTS.
+ * Zero mandatory voice model downloads are required out of the box.
  */
 class VoiceEngineManager private constructor(private val appContext: Context) {
     companion object {
@@ -63,16 +82,46 @@ class VoiceEngineManager private constructor(private val appContext: Context) {
                 if (again != null && again.appContext === targetCtx) {
                     again
                 } else {
-                    again?.stop()
+                    again?.shutdown()
                     VoiceEngineManager(targetCtx).also { instance = it }
                 }
             }
         }
+
+        internal fun segmentBilingualText(rawText: String): List<Pair<String, Boolean>> {
+            val cleaned = rawText.trim()
+            if (cleaned.isEmpty()) return emptyList()
+            val chunks = mutableListOf<BilingualSpeechChunk>()
+            val current = StringBuilder()
+            var currentIsHindi: Boolean? = null
+
+            fun flush() {
+                val segment = current.toString().trim()
+                if (segment.isNotEmpty()) {
+                    chunks.add(BilingualSpeechChunk(segment, currentIsHindi == true))
+                }
+                current.clear()
+            }
+
+            val clauses = cleaned.split(Regex("(?<=[।.!?\\n])\\s+"))
+            for (clause in clauses) {
+                val trimmed = clause.trim()
+                if (trimmed.isEmpty()) continue
+                val hasDevanagari = trimmed.any { it in '\u0900'..'\u097F' }
+                if (currentIsHindi != null && currentIsHindi != hasDevanagari) {
+                    flush()
+                }
+                currentIsHindi = hasDevanagari
+                if (current.isNotEmpty()) current.append(' ')
+                current.append(trimmed)
+            }
+            flush()
+            return chunks.map { it.text to it.isHindi }
+        }
     }
 
-    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private val kokoroEngine = KokoroTtsEngine(appContext)
-    private val indicTinyEngine = IndicTinyTtsEngine(appContext)
+    private val scopeJob = SupervisorJob()
+    private val scope = CoroutineScope(Dispatchers.Main + scopeJob)
     private val chatterboxClient = ChatterboxTtsClient(appContext)
     private val voiceProfileManager = VoiceProfileManager.getInstance(appContext)
     private val kavyaAiTts by lazy { com.example.ai.KavyaAI(appContext) }
@@ -96,12 +145,26 @@ class VoiceEngineManager private constructor(private val appContext: Context) {
     private val activeSpeechJobs = java.util.Collections.synchronizedSet(mutableSetOf<Job>())
     private val pendingCompletions = java.util.Collections.synchronizedSet(mutableSetOf<CompletionOnce>())
 
+    private val _isSpeakingFlow = MutableStateFlow(false)
+    val isSpeakingFlow: StateFlow<Boolean> = _isSpeakingFlow.asStateFlow()
+    private val speakingStateListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
+
     @Volatile var isSpeaking: Boolean = false
         private set
 
     var onSpeakingStateChanged: ((Boolean) -> Unit)? = null
     var onAudioChunkStarted: ((String) -> Unit)? = null
     var onSpeechError: ((String) -> Unit)? = null
+
+    fun addSpeakingStateListener(listener: (Boolean) -> Unit) {
+        if (!speakingStateListeners.contains(listener)) {
+            speakingStateListeners.add(listener)
+        }
+    }
+
+    fun removeSpeakingStateListener(listener: (Boolean) -> Unit) {
+        speakingStateListeners.remove(listener)
+    }
 
     private inner class CompletionOnce(private val callback: () -> Unit) : () -> Unit {
         private val fired = AtomicBoolean(false)
@@ -127,8 +190,6 @@ class VoiceEngineManager private constructor(private val appContext: Context) {
             updateSpeakingState(internalPlayer.isSpeaking())
         }
     }
-
-    fun getKokoroEngine(): KokoroTtsEngine = kokoroEngine
 
     fun getActiveEngine(): VoiceEngine =
         VoiceEngine.fromId(AppPreferences.getSpeechEngine(appContext))
@@ -215,60 +276,23 @@ class VoiceEngineManager private constructor(private val appContext: Context) {
                                 updateSpeakingState(false)
                             }
                         }
-                        VoiceEngine.KOKORO_82M -> {
-                            // Never silently fall back to Indic Tiny TTS or cloud TTS on Kokoro errors.
-                            var segmentIdx = 0
-                            val res = kokoroEngine.synthesizeSegmented(
-                                text = text,
-                                speed = speed.coerceIn(0.6f, 2.0f)
-                            ) { segment, pcm16Bytes, sampleRate ->
-                                val shouldEnqueue = enqueue || segmentIdx > 0
-                                player.playPcm(
-                                    pcmBytes = pcm16Bytes,
-                                    sampleRate = sampleRate,
-                                    text = segment.text,
-                                    enqueue = shouldEnqueue,
-                                    onComplete = null
-                                )
+                        VoiceEngine.SYSTEM_TTS -> {
+                            if (speakViaAndroidSystemTts(text, speed, pitch, enqueue, completion)) {
+                                com.example.ai.OfflinePrivacyGuard.recordEngineAttribution("LOCAL_TTS:ANDROID_SYSTEM_TTS")
                                 playbackQueued = true
-                                segmentIdx++
+                            } else {
+                                withContext(Dispatchers.Main) {
+                                    onSpeechError?.invoke("Android System TTS is unavailable or missing required language voice data.")
+                                    completion?.invoke()
+                                }
+                                updateSpeakingState(false)
                             }
-                            if (res.isFailure) {
-                                throw (res.exceptionOrNull() ?: IllegalStateException("Kokoro-82M synthesis failed"))
-                            }
-                            com.example.ai.OfflinePrivacyGuard.recordEngineAttribution("LOCAL_TTS:KOKORO_82M")
-                            if (playbackQueued && completion != null) {
-                                player.playPcm(
-                                    pcmBytes = ByteArray(2),
-                                    sampleRate = KokoroTtsEngine.SAMPLE_RATE,
-                                    text = null,
-                                    enqueue = true,
-                                    onComplete = completion
-                                )
-                            } else if (!playbackQueued) {
-                                withContext(Dispatchers.Main) { completion?.invoke() }
-                            }
-                        }
-                        VoiceEngine.INDIC_TINY_TTS -> {
-                            val pcm = indicTinyEngine.synthesizeSpeech(text, speed = speed.coerceIn(0.25f, 4.0f))
-                            if (pcm.isEmpty()) {
-                                throw IllegalStateException("Indic Tiny TTS returned empty audio.")
-                            }
-                            com.example.ai.OfflinePrivacyGuard.recordEngineAttribution("LOCAL_TTS:INDIC_TINY_TTS")
-                            player.playPcm(
-                                pcmBytes = pcm,
-                                sampleRate = IndicTinyTtsEngine.SAMPLE_RATE,
-                                text = text,
-                                enqueue = enqueue,
-                                onComplete = completion
-                            )
-                            playbackQueued = true
                         }
                         VoiceEngine.CHATTERBOX -> {
                             if (com.example.ai.OfflinePrivacyGuard.isStrictOfflineMode(appContext)) {
                                 throw com.example.ai.StrictOfflineBlockedException(
                                     operation = "tts:chatterbox",
-                                    message = "Chatterbox TTS requires a remote backend and is blocked while Strict Offline Mode is enabled. Switch to Kokoro-82M or Offline System TTS."
+                                    message = "Chatterbox TTS requires a remote backend and is blocked while Strict Offline Mode is enabled. Switch to Offline Android System TTS."
                                 )
                             }
                             val activeProfile = voiceProfileManager.getActiveProfile()
@@ -385,34 +409,18 @@ class VoiceEngineManager private constructor(private val appContext: Context) {
             tts.setSpeechRate(speed.coerceIn(0.6f, 2.0f))
             tts.setPitch(pitch.coerceIn(0.6f, 1.5f))
 
-            val segments = KokoroLanguageSegmenter.segmentText(
-                rawText = text,
-                languageMode = KokoroLanguageMode.AUTO_HINDI_ENGLISH,
-                hindiVoiceId = AppPreferences.getKokoroHindiVoice(appContext),
-                englishVoiceId = AppPreferences.getKokoroEnglishVoice(appContext)
-            ).ifEmpty {
-                listOf(
-                    KokoroSpeechSegment(
-                        text = text.trim(),
-                        voiceId = AppPreferences.getKokoroEnglishVoice(appContext),
-                        locale = if (text.any { it in '\u0900'..'\u097F' }) "hi-IN" else "en-US",
-                        script = if (text.any { it in '\u0900'..'\u097F' }) KokoroSpeechScript.HINDI_DEVANAGARI else KokoroSpeechScript.ENGLISH_LATIN
-                    )
-                )
+            val segments = segmentBilingualText(text).ifEmpty {
+                listOf(text.trim() to text.any { it in '\u0900'..'\u097F' })
             }
 
             var queuedAny = false
-            segments.forEachIndexed { idx, seg ->
-                val targetLocale = if (seg.script == KokoroSpeechScript.HINDI_DEVANAGARI) {
-                    java.util.Locale("hi", "IN")
-                } else {
-                    java.util.Locale.US
-                }
+            segments.forEachIndexed { idx, (segText, isHindi) ->
+                val targetLocale = if (isHindi) Locale("hi", "IN") else Locale.US
                 val langStatus = tts.isLanguageAvailable(targetLocale)
                 if (langStatus >= android.speech.tts.TextToSpeech.LANG_AVAILABLE) {
                     tts.language = targetLocale
                 } else {
-                    val fallbackLocale = java.util.Locale.US
+                    val fallbackLocale = Locale.US
                     if (tts.isLanguageAvailable(fallbackLocale) >= android.speech.tts.TextToSpeech.LANG_AVAILABLE) {
                         tts.language = fallbackLocale
                     }
@@ -429,7 +437,7 @@ class VoiceEngineManager private constructor(private val appContext: Context) {
                 } else {
                     android.speech.tts.TextToSpeech.QUEUE_FLUSH
                 }
-                val res = tts.speak(seg.text, queueMode, null, utteranceId)
+                val res = tts.speak(segText, queueMode, null, utteranceId)
                 if (res != android.speech.tts.TextToSpeech.SUCCESS) {
                     activeSystemTtsUtterances.remove(utteranceId)
                     systemTtsCompletions.remove(utteranceId)
@@ -447,8 +455,8 @@ class VoiceEngineManager private constructor(private val appContext: Context) {
     fun previewEngine(
         engine: VoiceEngine,
         sampleText: String = when (engine) {
-            VoiceEngine.KOKORO_82M, VoiceEngine.GEMINI_VOICE -> PREVIEW_SAMPLE_BILINGUAL
-            else -> PREVIEW_SAMPLE_HINDI
+            VoiceEngine.GEMINI_VOICE, VoiceEngine.SYSTEM_TTS -> PREVIEW_SAMPLE_BILINGUAL
+            VoiceEngine.CHATTERBOX -> PREVIEW_SAMPLE_HINDI
         },
         onComplete: (() -> Unit)? = null
     ) {
@@ -473,20 +481,34 @@ class VoiceEngineManager private constructor(private val appContext: Context) {
     }
 
     fun onTrimMemory(level: Int) {
-        kokoroEngine.onTrimMemory(level)
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && !isSpeaking) {
             try {
-                indicTinyEngine.release()
+                androidSystemTts?.stop()
             } catch (_: Throwable) {}
         }
     }
 
+    fun shutdown() {
+        stop()
+        try {
+            androidSystemTts?.shutdown()
+            androidSystemTts = null
+            androidSystemTtsReady = false
+            systemTtsListenerRegistered = false
+        } catch (_: Throwable) {}
+        scope.cancel()
+    }
+
     private fun updateSpeakingState(speaking: Boolean) {
-        if (isSpeaking == speaking) return
+        if (isSpeaking == speaking && _isSpeakingFlow.value == speaking) return
         isSpeaking = speaking
+        _isSpeakingFlow.value = speaking
         MicrophoneEngine.getInstance(appContext).setAssistantSpeaking(speaking)
         scope.launch(Dispatchers.Main) {
             onSpeakingStateChanged?.invoke(speaking)
+            for (listener in speakingStateListeners) {
+                runCatching { listener.invoke(speaking) }
+            }
         }
     }
 }

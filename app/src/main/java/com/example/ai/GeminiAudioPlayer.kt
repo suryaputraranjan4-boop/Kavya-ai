@@ -158,6 +158,7 @@ class GeminiAudioPlayer(
     @Volatile private var audioTrackSampleRate: Int = 0
     private val pendingPcmChunks = java.util.concurrent.atomic.AtomicInteger(0)
     private val pcmExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var pendingPcmCompletionRunnable: Runnable? = null
 
     private fun hasContainerMagic(bytes: ByteArray): Boolean {
         if (bytes.size < 4) return false
@@ -255,20 +256,34 @@ class GeminiAudioPlayer(
         val currentGen = playbackGeneration
         pcmExecutor.execute {
             if (currentGen != playbackGeneration) return@execute
+            var scheduledDelayedCompletion = false
             try {
                 text?.let { notifyCaption(it) }
                 notifySpeaking(true)
                 val track = getOrCreateAudioTrack(sampleRate, pcmBytes.size)
                 track.write(pcmBytes, 0, pcmBytes.size, AudioTrack.WRITE_BLOCKING)
                 val durationMs = ((pcmBytes.size.toLong() * 1000L) / (sampleRate * 2)).coerceAtLeast(40L)
-                // Sleep cleanly on single-thread executor until buffer finishes playing unless cancelled
+                // Schedule non-blocking drain completion on mainHandler so stop() cancels immediately without sleeping threads.
                 if (currentGen == playbackGeneration && pendingPcmChunks.get() == 1) {
-                    try { Thread.sleep(durationMs.coerceAtMost(8_000L)) } catch (_: InterruptedException) {}
+                    val completionRunnable = Runnable {
+                        if (currentGen == playbackGeneration) {
+                            val remaining = pendingPcmChunks.updateAndGet { prev -> (prev - 1).coerceAtLeast(0) }
+                            if (remaining == 0 && audioQueue.isEmpty() && !isProcessingQueue) {
+                                abandonSpeechFocus()
+                                notifySpeaking(false)
+                            }
+                            onComplete?.invoke()
+                        }
+                    }
+                    pendingPcmCompletionRunnable?.let { mainHandler.removeCallbacks(it) }
+                    pendingPcmCompletionRunnable = completionRunnable
+                    mainHandler.postDelayed(completionRunnable, durationMs.coerceAtMost(8_000L))
+                    scheduledDelayedCompletion = true
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "AudioTrack streaming error", e)
             } finally {
-                if (currentGen == playbackGeneration) {
+                if (!scheduledDelayedCompletion && currentGen == playbackGeneration) {
                     val remaining = pendingPcmChunks.updateAndGet { prev -> (prev - 1).coerceAtLeast(0) }
                     if (remaining == 0 && audioQueue.isEmpty() && !isProcessingQueue) {
                         abandonSpeechFocus()
@@ -448,6 +463,8 @@ class GeminiAudioPlayer(
     @Synchronized
     fun stop() {
         playbackGeneration++
+        pendingPcmCompletionRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingPcmCompletionRunnable = null
         pendingPcmChunks.set(0)
         audioQueue.clear()
         isProcessingQueue = false
@@ -505,5 +522,15 @@ class GeminiAudioPlayer(
                 mainHandler.post { onComplete?.invoke() }
             }
         }
+    }
+
+    fun release() {
+        stop()
+        mainHandler.removeCallbacksAndMessages(null)
+        speakingStateListeners.clear()
+        captionListeners.clear()
+        try {
+            pcmExecutor.shutdownNow()
+        } catch (_: Exception) {}
     }
 }

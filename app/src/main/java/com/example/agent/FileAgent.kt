@@ -1,5 +1,6 @@
 package com.example.agent
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -8,6 +9,7 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import android.webkit.MimeTypeMap
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 
@@ -41,6 +43,12 @@ class FileAgent(private val context: Context) {
             // Let Android resolve the chooser/handler and report ActivityNotFoundException if none exists.
             context.startActivity(intent)
             StepExecutionResult(stepId, true, UniversalActionType.OPEN_FILE, "Opened '$target' in an installed viewer.")
+        } catch (_: ActivityNotFoundException) {
+            Log.w(TAG, "No installed viewer found to open requested file.")
+            failure(stepId, UniversalActionType.OPEN_FILE, "No installed app can open '$target'.")
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "Invalid file URI or FileProvider path: ${e.message}")
+            failure(stepId, UniversalActionType.OPEN_FILE, "File '$target' is outside Kavya's shareable storage paths.")
         } catch (e: Exception) {
             Log.e(TAG, "Unable to open requested file (${e.javaClass.simpleName}).")
             failure(stepId, UniversalActionType.OPEN_FILE, "Could not open '$target': ${e.message ?: "unknown error"}")
@@ -52,23 +60,43 @@ class FileAgent(private val context: Context) {
         if (target.isBlank()) return failure(stepId, UniversalActionType.READ_FILE, "File name or URI is required.")
 
         return try {
-            val uri = resolveUri(target)
-                ?: return failure(stepId, UniversalActionType.READ_FILE, "File not found or not accessible. Select it through Android's file picker and pass its content URI.")
-            val mimeType = context.contentResolver.getType(uri) ?: mimeTypeFor(target)
-            val isTextDocument = mimeType == null ||
-                mimeType.startsWith("text/") ||
-                mimeType in setOf("application/json", "application/xml", "application/javascript")
-            if (!isTextDocument) {
-                return failure(
-                    stepId, UniversalActionType.READ_FILE,
-                    "This file is not plain text ($mimeType). Binary PDF/DOCX/image extraction is not implemented; the file was not misread as text."
-                )
+            val parsedUri = runCatching { Uri.parse(target) }.getOrNull()
+            val isContentUri = parsedUri?.scheme.equals("content", ignoreCase = true)
+            val localFile = if (isContentUri) null else resolveLocalFile(target)
+
+            val mimeType: String?
+            val input: InputStream
+            if (isContentUri && parsedUri != null) {
+                mimeType = context.contentResolver.getType(parsedUri) ?: mimeTypeFor(target)
+                if (!isSupportedTextMime(mimeType)) {
+                    return failure(
+                        stepId, UniversalActionType.READ_FILE,
+                        "This file is not plain text ($mimeType). Binary PDF/DOCX/image extraction is not implemented; the file was not misread as text."
+                    )
+                }
+                input = context.contentResolver.openInputStream(parsedUri)
+                    ?: return failure(stepId, UniversalActionType.READ_FILE, "Android could not open the selected file for reading.")
+            } else if (localFile != null) {
+                mimeType = mimeTypeFor(localFile.name) ?: mimeTypeFor(target)
+                if (!isSupportedTextMime(mimeType)) {
+                    return failure(
+                        stepId, UniversalActionType.READ_FILE,
+                        "This file is not plain text ($mimeType). Binary PDF/DOCX/image extraction is not implemented; the file was not misread as text."
+                    )
+                }
+                input = FileInputStream(localFile)
+            } else {
+                return failure(stepId, UniversalActionType.READ_FILE, "File not found or not accessible. Select it through Android's file picker and pass its content URI.")
             }
-            val input = context.contentResolver.openInputStream(uri)
-                ?: return failure(stepId, UniversalActionType.READ_FILE, "Android could not open the selected file for reading.")
+
             val bytes = input.use { readBounded(it, MAX_READ_BYTES + 1) }
             if (bytes.isEmpty()) {
                 StepExecutionResult(stepId, true, UniversalActionType.READ_FILE, "File '$target' is empty.")
+            } else if (looksLikeBinaryPayload(bytes)) {
+                failure(
+                    stepId, UniversalActionType.READ_FILE,
+                    "This file contains binary data (${mimeType ?: "unknown binary format"}). Binary extraction is not supported; the file was not misread as text."
+                )
             } else {
                 val truncated = bytes.size > MAX_READ_BYTES
                 val visibleBytes = if (truncated) bytes.copyOf(MAX_READ_BYTES) else bytes
@@ -80,6 +108,32 @@ class FileAgent(private val context: Context) {
             Log.e(TAG, "Unable to read requested file (${e.javaClass.simpleName}).")
             failure(stepId, UniversalActionType.READ_FILE, "Could not read '$target': ${e.message ?: "unknown error"}")
         }
+    }
+
+    private fun isSupportedTextMime(mimeType: String?): Boolean {
+        return mimeType == null ||
+            mimeType.startsWith("text/") ||
+            mimeType in setOf("application/json", "application/xml", "application/javascript")
+    }
+
+    private fun looksLikeBinaryPayload(bytes: ByteArray): Boolean {
+        if (bytes.size >= 4) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            val b2 = bytes[2].toInt() and 0xFF
+            val b3 = bytes[3].toInt() and 0xFF
+            // PDF (%PDF), ZIP/DOCX/APK (PK\x03\x04), PNG (\x89PNG), JPEG (\xFF\xD8\xFF), ELF (\x7FELF)
+            if (b0 == 0x25 && b1 == 0x50 && b2 == 0x44 && b3 == 0x46) return true
+            if (b0 == 0x50 && b1 == 0x4B && b2 == 0x03 && b3 == 0x04) return true
+            if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) return true
+            if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) return true
+            if (b0 == 0x7F && b1 == 0x45 && b2 == 0x4C && b3 == 0x46) return true
+        }
+        val sampleLimit = minOf(bytes.size, 512)
+        for (i in 0 until sampleLimit) {
+            if (bytes[i] == 0.toByte()) return true
+        }
+        return false
     }
 
     fun createFolder(folderName: String, stepId: Int = 0): StepExecutionResult {

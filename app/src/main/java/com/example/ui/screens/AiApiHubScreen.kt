@@ -37,8 +37,6 @@ import com.example.ai.offline.OfflineStorageProfile
 import com.example.memory.okf.OkfCategory
 import com.example.memory.okf.OkfKnowledgeUnit
 import com.example.memory.okf.OkfMemoryRepository
-import com.example.scraper.maps.GoogleMapsScraperClient
-import com.example.scraper.maps.ScraperHealthStatus
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -171,15 +169,6 @@ fun AiApiHubScreen(navController: NavController) {
 
     // Accessibility Service State
     val isAccessibilityEnabled = com.example.services.KavyaAccessibilityService.instance != null
-
-    // Google Maps Scraper State
-    var mapsScraperUrlInput by remember { mutableStateOf(AppPreferences.getMapsScraperUrl(context)) }
-    var mapsScraperEnabled by remember { mutableStateOf(AppPreferences.isMapsScraperEnabled(context)) }
-    var mapsProxyHostInput by remember { mutableStateOf(AppPreferences.getMapsScraperProxyHost(context)) }
-    var mapsProxyPortInput by remember { mutableStateOf(if (AppPreferences.getMapsScraperProxyPort(context) > 0) AppPreferences.getMapsScraperProxyPort(context).toString() else "") }
-    var isMapsEditing by remember { mutableStateOf(false) }
-    var isMapsTesting by remember { mutableStateOf(false) }
-    var mapsTestStatus by remember { mutableStateOf<ScraperHealthStatus?>(null) }
 
     // OKF Memory State
     val okfRepo = remember { OkfMemoryRepository.getInstance(context) }
@@ -1265,219 +1254,7 @@ fun AiApiHubScreen(navController: NavController) {
             }
 
             // =========================================================================
-            // 5. GOOGLE MAPS SCRAPER KIT (LOCAL & CONTAINERIZED ENGINE)
-            // =========================================================================
-            item {
-                Text(
-                    text = "Google Maps Scraper Kit",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = TextPrimary,
-                    modifier = Modifier.padding(start = 4.dp, top = 8.dp)
-                )
-            }
-
-            item {
-                GlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    backgroundColor = SurfaceGlass.copy(alpha = 0.85f),
-                    borderColor = OutlineVariant
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(AccentCyan.copy(alpha = 0.15f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Place,
-                                        contentDescription = null,
-                                        tint = AccentCyan,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        "Local Scraper Service",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = TextPrimary
-                                    )
-                                    Text(
-                                        "Mahanaicoach Scraper Kit API",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                                        color = TextSecondary
-                                    )
-                                }
-                            }
-
-                            Switch(
-                                checked = mapsScraperEnabled,
-                                onCheckedChange = { isChecked ->
-                                    mapsScraperEnabled = isChecked
-                                    AppPreferences.setMapsScraperEnabled(context, isChecked)
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = AccentCyan
-                                )
-                            )
-                        }
-
-                        // Status Row
-                        val mapsStatus = when {
-                            !mapsScraperEnabled -> ConnectionStatus.DISABLED
-                            isMapsTesting -> ConnectionStatus.TESTING
-                            mapsTestStatus != null && mapsTestStatus!!.isHealthy -> ConnectionStatus.CONNECTED
-                            mapsTestStatus != null && !mapsTestStatus!!.isHealthy -> ConnectionStatus.ERROR
-                            else -> ConnectionStatus.CONFIGURED
-                        }
-                        StatusIndicatorRow(
-                            status = mapsStatus,
-                            note = mapsTestStatus?.let { if (it.isHealthy) "${it.latencyMs}ms latency" else "Offline" }
-                        )
-
-                        if (isMapsEditing) {
-                            OutlinedTextField(
-                                value = mapsScraperUrlInput,
-                                onValueChange = { mapsScraperUrlInput = it },
-                                label = { Text("Service URL (Local or Remote)") },
-                                placeholder = { Text("http://localhost:8080") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = mapsProxyHostInput,
-                                    onValueChange = { mapsProxyHostInput = it },
-                                    label = { Text("Proxy Host (Optional)") },
-                                    placeholder = { Text("127.0.0.1") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1.5f)
-                                )
-                                OutlinedTextField(
-                                    value = mapsProxyPortInput,
-                                    onValueChange = { mapsProxyPortInput = it },
-                                    label = { Text("Port") },
-                                    placeholder = { Text("8080") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(0.9f)
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(onClick = { isMapsEditing = false }) {
-                                    Text("Cancel", color = TextSecondary)
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Button(
-                                    onClick = {
-                                        AppPreferences.setMapsScraperUrl(context, mapsScraperUrlInput)
-                                        AppPreferences.setMapsScraperProxyHost(context, mapsProxyHostInput)
-                                        AppPreferences.setMapsScraperProxyPort(context, mapsProxyPortInput.toIntOrNull() ?: 0)
-                                        isMapsEditing = false
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan)
-                                ) {
-                                    Text("Save Configuration", color = Color.Black)
-                                }
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "URL: $mapsScraperUrlInput",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                                    color = TextTertiary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(onClick = { isMapsEditing = true }) {
-                                    Icon(imageVector = Icons.Default.Edit, contentDescription = "Edit", tint = TextSecondary, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-
-                        // Test Connection Button
-                        Button(
-                            onClick = {
-                                coroutineScope.launch {
-                                    isMapsTesting = true
-                                    val client = GoogleMapsScraperClient(context)
-                                    mapsTestStatus = client.checkHealth()
-                                    isMapsTesting = false
-                                }
-                            },
-                            enabled = !isMapsTesting && mapsScraperEnabled,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentCyan.copy(alpha = 0.25f))
-                        ) {
-                            if (isMapsTesting) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = AccentCyan, strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Testing Service...", color = AccentCyan)
-                            } else {
-                                Icon(imageVector = Icons.Default.NetworkCheck, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Ping Scraper Service", color = AccentCyan)
-                            }
-                        }
-
-                        mapsTestStatus?.let { status ->
-                            Text(
-                                text = status.message,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                                color = if (status.isHealthy) SuccessGreenGlow else Error
-                            )
-                        }
-
-                        HorizontalDivider(color = OutlineVariant.copy(alpha = 0.4f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Google Maps API Key",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
-                            Text(
-                                text = "Not required (Local Scraping)",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = AccentCyan
-                            )
-                        }
-                    }
-                }
-            }
-
-            // =========================================================================
-            // 6. OKF AGENT MEMORY (GIT-NATIVE & BM25)
+            // 5. OKF AGENT MEMORY (GIT-NATIVE & BM25)
             // =========================================================================
             item {
                 Text(
@@ -2410,26 +2187,29 @@ private fun OnDeviceModelHubCard(
 
             HorizontalDivider(color = OutlineVariant.copy(alpha = 0.45f))
 
-            // 1. Voice Synthesis Group
-            Text(
-                text = "Voice Synthesis",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = AccentCyan
-            )
-            ModelCatalog.getVoiceDescriptors().forEach { desc ->
-                ManagedModelRow(
-                    descriptor = desc,
-                    state = modelStates[desc.manifest.modelId],
-                    selectable = false,
-                    isSelected = false,
-                    onToggleSelect = {},
-                    onStartOrResume = { onStartOrResume(desc.manifest.modelId) },
-                    onPause = { onPause(desc.manifest.modelId) },
-                    onCancel = { onCancel(desc.manifest.modelId) },
-                    onVerify = { onVerify(desc.manifest.modelId) },
-                    onDelete = { onDelete(desc.manifest.modelId) },
-                    onRedownload = { onRedownload(desc.manifest.modelId) }
+            // 1. Speech Recognition (On-Device Whisper Tiny ONNX)
+            val speechDescriptors = ModelCatalog.getSpeechRecognitionDescriptors()
+            if (speechDescriptors.isNotEmpty()) {
+                Text(
+                    text = "Offline Speech Recognition (ASR)",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = AccentCyan
                 )
+                speechDescriptors.forEach { desc ->
+                    ManagedModelRow(
+                        descriptor = desc,
+                        state = modelStates[desc.manifest.modelId],
+                        selectable = false,
+                        isSelected = false,
+                        onToggleSelect = {},
+                        onStartOrResume = { onStartOrResume(desc.manifest.modelId) },
+                        onPause = { onPause(desc.manifest.modelId) },
+                        onCancel = { onCancel(desc.manifest.modelId) },
+                        onVerify = { onVerify(desc.manifest.modelId) },
+                        onDelete = { onDelete(desc.manifest.modelId) },
+                        onRedownload = { onRedownload(desc.manifest.modelId) }
+                    )
+                }
             }
 
             HorizontalDivider(color = OutlineVariant.copy(alpha = 0.45f))

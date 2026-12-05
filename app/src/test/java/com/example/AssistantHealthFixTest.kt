@@ -21,7 +21,6 @@ import com.example.ai.offline.ModelCatalogGroup
 import com.example.ai.offline.ModelDownloadCoordinator
 import com.example.ai.offline.OfflineVisionAnalysis
 import com.example.ai.offline.OfflineVisionContextBuilder
-import com.example.ai.tts.KokoroTtsEngine
 import com.example.ai.tts.VoiceEngine
 import com.example.ai.tts.VoiceEngineManager
 import com.example.services.KavyaRecognitionService
@@ -55,7 +54,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class AssistantHealthFixTest {
 
     private lateinit var context: Context
@@ -318,16 +317,6 @@ class AssistantHealthFixTest {
             errorMsg!!.contains("Offline", ignoreCase = true) ||
                 errorMsg!!.contains("blocked", ignoreCase = true)
         )
-
-        // Kokoro integrity verifier must reject a truncated/corrupt file
-        val tempFile = File(context.cacheDir, "corrupt_kokoro_test.onnx")
-        tempFile.writeBytes(ByteArray(256) { 0x42 })
-        try {
-            val verifyRes = KokoroTtsEngine(context).verifyKokoroArtifactIntegrity("CPU_INT8", tempFile)
-            assertTrue("Corrupt Kokoro artifact must fail integrity check", verifyRes.isFailure)
-        } finally {
-            tempFile.delete()
-        }
     }
 
     // =========================================================================
