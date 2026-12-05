@@ -111,67 +111,103 @@ class MediaPipeTaskRuntime : GemmaRuntime {
  */
 class LiteRtLmRuntime : GemmaRuntime {
     override val runtimeName: String = "Google LiteRT-LM Kotlin Runtime"
+    @Volatile
     private var engine: Engine? = null
-    private var conversation: com.google.ai.edge.litertlm.Conversation? = null
+    private val inferenceMutex = Mutex()
 
-    override fun isReady(): Boolean = engine != null && conversation != null
+    override fun isReady(): Boolean = engine != null
 
     override suspend fun initialize(context: Context, modelFile: File): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            try {
-                close()
-                val config = EngineConfig(
-                    modelPath = modelFile.absolutePath,
-                    backend = Backend.CPU(),
-                    cacheDir = context.cacheDir.absolutePath
-                )
-                val e = Engine(config)
-                e.initialize()
-                engine = e
-                conversation = e.createConversation(
-                    ConversationConfig(
-                        systemInstruction = Contents.of("You are Kavya, an offline Android assistant.")
+        inferenceMutex.withLock {
+            withContext(Dispatchers.IO) {
+                try {
+                    closeInternal()
+                    val config = EngineConfig(
+                        modelPath = modelFile.absolutePath,
+                        backend = Backend.CPU(),
+                        cacheDir = context.cacheDir.absolutePath
                     )
-                )
-                Result.success(Unit)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (t: Throwable) {
-                close()
-                Result.failure(t)
+                    val e = Engine(config)
+                    e.initialize()
+                    engine = e
+                    Result.success(Unit)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (t: Throwable) {
+                    closeInternal()
+                    Result.failure(t)
+                }
             }
         }
 
     override suspend fun generate(prompt: String): Result<String> =
-        withContext(Dispatchers.IO) {
-            val conv = conversation
-                ?: return@withContext Result.failure(IllegalStateException("LiteRT-LM conversation is not initialized."))
-            try {
-                val output = StringBuilder()
-                conv.sendMessageAsync(prompt).collect { message ->
-                    output.append(message.toString())
+        inferenceMutex.withLock {
+            withContext(Dispatchers.IO) {
+                val e = engine
+                    ?: return@withContext Result.failure(IllegalStateException("LiteRT-LM engine is not initialized."))
+                var conv: com.google.ai.edge.litertlm.Conversation? = null
+                try {
+                    conv = e.createConversation(
+                        ConversationConfig(
+                            systemInstruction = Contents.of("You are Kavya, an offline Android assistant.")
+                        )
+                    )
+                    val output = StringBuilder()
+                    conv.sendMessageAsync(prompt).collect { message ->
+                        output.append(message.toString())
+                    }
+                    val text = output.toString().trim()
+                    if (text.isBlank()) Result.failure(IllegalStateException("LiteRT-LM returned no text."))
+                    else Result.success(text)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (t: Throwable) {
+                    Result.failure(t)
+                } finally {
+                    try {
+                        conv?.close()
+                    } catch (closeErr: Throwable) {
+                        Log.w("LiteRtLmRuntime", "Failed to close LiteRT-LM conversation after generate", closeErr)
+                    }
                 }
-                val text = output.toString().trim()
-                if (text.isBlank()) Result.failure(IllegalStateException("LiteRT-LM returned no text."))
-                else Result.success(text)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (t: Throwable) {
-                Result.failure(t)
             }
         }
 
     override fun streamGenerate(prompt: String): Flow<String> = flow {
-        val conv = conversation
-            ?: throw IllegalStateException("LiteRT-LM conversation is not initialized.")
-        conv.sendMessageAsync(prompt).collect { message -> emit(message.toString()) }
+        inferenceMutex.withLock {
+            val e = engine
+                ?: throw IllegalStateException("LiteRT-LM engine is not initialized.")
+            var conv: com.google.ai.edge.litertlm.Conversation? = null
+            try {
+                conv = e.createConversation(
+                    ConversationConfig(
+                        systemInstruction = Contents.of("You are Kavya, an offline Android assistant.")
+                    )
+                )
+                conv.sendMessageAsync(prompt).collect { message -> emit(message.toString()) }
+            } finally {
+                try {
+                    conv?.close()
+                } catch (closeErr: Throwable) {
+                    Log.w("LiteRtLmRuntime", "Failed to close LiteRT-LM conversation after streamGenerate", closeErr)
+                }
+            }
+        }
     }.flowOn(Dispatchers.IO)
 
-    override suspend fun close() = withContext(Dispatchers.IO) {
-        try { conversation?.close() } catch (_: Throwable) {}
-        try { engine?.close() } catch (_: Throwable) {}
-        conversation = null
+    private fun closeInternal() {
+        try {
+            engine?.close()
+        } catch (t: Throwable) {
+            Log.w("LiteRtLmRuntime", "Failed to close LiteRT-LM engine", t)
+        }
         engine = null
+    }
+
+    override suspend fun close() = inferenceMutex.withLock {
+        withContext(Dispatchers.IO) {
+            closeInternal()
+        }
     }
 }
 
@@ -1233,7 +1269,9 @@ class Gemma4E4BEngine private constructor() {
     private fun unloadSmolVlm2Internal() {
         try {
             LlamaCppEngine.getInstance().unloadMultimodalModel()
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to unload SmolVLM2 multimodal runtime", t)
+        }
         smolVlm2Ready = false
         if (_activeLoadedRole == ActiveLoadedRole.SMOLVLM2_GUI_VLM) {
             _activeLoadedRole = ActiveLoadedRole.NONE
@@ -1241,10 +1279,12 @@ class Gemma4E4BEngine private constructor() {
     }
 
     private fun unloadFlorence2Internal() {
-        for ((_, session) in florenceSessions) {
+        for ((name, session) in florenceSessions) {
             try {
                 session.close()
-            } catch (_: Throwable) {}
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to close Florence-2 ONNX session '$name'", t)
+            }
         }
         florenceSessions.clear()
         florenceBaseDir = null
@@ -1318,7 +1358,11 @@ class Gemma4E4BEngine private constructor() {
             val initResult = try {
                 runtime.initialize(context, modelFile)
             } catch (cancelled: CancellationException) {
-                try { runtime.close() } catch (_: Throwable) {}
+                try {
+                    runtime.close()
+                } catch (closeErr: Throwable) {
+                    Log.w(TAG, "Failed to close runtime after cancellation", closeErr)
+                }
                 val message = "Local model loading was cancelled before initialization completed."
                 GemmaModelManager.setStatus(GemmaModelStatus.ERROR, message)
                 _diagnostics = GemmaDiagnostics(
@@ -1333,7 +1377,11 @@ class Gemma4E4BEngine private constructor() {
                 )
                 throw cancelled
             } catch (memoryError: OutOfMemoryError) {
-                try { runtime.close() } catch (_: Throwable) {}
+                try {
+                    runtime.close()
+                } catch (closeErr: Throwable) {
+                    Log.w(TAG, "Failed to close runtime after OutOfMemoryError", closeErr)
+                }
                 Result.failure(
                     IllegalStateException(
                         "Not enough available memory to load this local model. Unload other apps or choose a smaller quantized model.",
@@ -1341,7 +1389,11 @@ class Gemma4E4BEngine private constructor() {
                     )
                 )
             } catch (error: Throwable) {
-                try { runtime.close() } catch (_: Throwable) {}
+                try {
+                    runtime.close()
+                } catch (closeErr: Throwable) {
+                    Log.w(TAG, "Failed to close runtime after initialization error", closeErr)
+                }
                 Result.failure(error)
             }
             if (initResult.isFailure) {

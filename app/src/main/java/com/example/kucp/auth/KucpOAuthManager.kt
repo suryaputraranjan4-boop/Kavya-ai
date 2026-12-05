@@ -4,15 +4,18 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
+import android.util.Log
 import com.example.kucp.model.ConnectorDefinition
 import com.example.kucp.security.SecretRedactor
 import com.example.kucp.security.SsrfPolicyValidator
 import com.example.kucp.storage.KucpCredentialVault
+import com.example.security.SecureStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -47,14 +50,27 @@ class KucpOAuthManager(
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .addInterceptor(com.example.ai.StrictOfflineInterceptor(operationTag = "KucpOAuthManager"))
             .build()
-    )
+    ),
+    private val appContext: Context? = null
 ) {
+    companion object {
+        private const val TAG = "KucpOAuthManager"
+        private const val PKCE_SESSIONS_SECRET_KEY = "kucp_oauth_pkce_sessions_v1"
+        internal const val SESSION_TTL_MS = 15 * 60 * 1000L
+    }
+
     private val pendingSessions = ConcurrentHashMap<String, PkceSession>()
+    private val sessionLock = Any()
     private val secureRandom = SecureRandom()
 
-    fun createPkceSession(connector: ConnectorDefinition): PkceSession {
+    fun createPkceSession(
+        connector: ConnectorDefinition,
+        context: Context? = appContext
+    ): PkceSession {
         val verifierBytes = ByteArray(32).also { secureRandom.nextBytes(it) }
         val codeVerifier = Base64.encodeToString(verifierBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         val digest = MessageDigest.getInstance("SHA-256").digest(codeVerifier.toByteArray(Charsets.US_ASCII))
@@ -71,8 +87,97 @@ class KucpOAuthManager(
             codeChallenge = codeChallenge,
             redirectUri = redirect
         )
-        pendingSessions[state] = session
+        synchronized(sessionLock) {
+            pruneExpiredMemorySessions(System.currentTimeMillis())
+            pendingSessions[state] = session
+            context?.applicationContext?.let { ctx ->
+                persistSessionLocked(ctx, session)
+            }
+        }
         return session
+    }
+
+    private fun pruneExpiredMemorySessions(nowMs: Long) {
+        val iterator = pendingSessions.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (nowMs - entry.value.createdAtMs > SESSION_TTL_MS) {
+                iterator.remove()
+            }
+        }
+    }
+
+    private fun loadPersistedSessionsLocked(context: Context, nowMs: Long): MutableMap<String, PkceSession> {
+        val map = LinkedHashMap<String, PkceSession>()
+        val raw = SecureStorage.getSecret(context, PKCE_SESSIONS_SECRET_KEY)
+        if (raw.isBlank()) return map
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val state = obj.optString("state")
+                val connectorId = obj.optString("connectorId")
+                val codeVerifier = obj.optString("codeVerifier")
+                val codeChallenge = obj.optString("codeChallenge")
+                val redirectUri = obj.optString("redirectUri")
+                val createdAtMs = obj.optLong("createdAtMs", 0L)
+                if (state.isBlank() || connectorId.isBlank() || codeVerifier.isBlank()) continue
+                if (nowMs - createdAtMs > SESSION_TTL_MS) continue
+                map[state] = PkceSession(
+                    connectorId = connectorId,
+                    state = state,
+                    codeVerifier = codeVerifier,
+                    codeChallenge = codeChallenge,
+                    redirectUri = redirectUri,
+                    createdAtMs = createdAtMs
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse persisted PKCE sessions (${e.javaClass.simpleName}); resetting store.")
+        }
+        return map
+    }
+
+    private fun savePersistedSessionsLocked(context: Context, sessions: Map<String, PkceSession>) {
+        if (sessions.isEmpty()) {
+            SecureStorage.clearSecret(context, PKCE_SESSIONS_SECRET_KEY)
+            return
+        }
+        val arr = JSONArray()
+        for (s in sessions.values) {
+            arr.put(
+                JSONObject().apply {
+                    put("connectorId", s.connectorId)
+                    put("state", s.state)
+                    put("codeVerifier", s.codeVerifier)
+                    put("codeChallenge", s.codeChallenge)
+                    put("redirectUri", s.redirectUri)
+                    put("createdAtMs", s.createdAtMs)
+                }
+            )
+        }
+        SecureStorage.saveSecret(context, PKCE_SESSIONS_SECRET_KEY, arr.toString())
+    }
+
+    private fun persistSessionLocked(context: Context, session: PkceSession) {
+        val nowMs = System.currentTimeMillis()
+        val persisted = loadPersistedSessionsLocked(context, nowMs)
+        persisted[session.state] = session
+        savePersistedSessionsLocked(context, persisted)
+    }
+
+    private fun consumePkceSession(context: Context, state: String): PkceSession? {
+        if (state.isBlank()) return null
+        val nowMs = System.currentTimeMillis()
+        synchronized(sessionLock) {
+            pruneExpiredMemorySessions(nowMs)
+            val fromMemory = pendingSessions.remove(state)
+            val persisted = loadPersistedSessionsLocked(context.applicationContext, nowMs)
+            val fromDisk = persisted.remove(state)
+            savePersistedSessionsLocked(context.applicationContext, persisted)
+            val resolved = fromMemory ?: fromDisk ?: return null
+            return if (nowMs - resolved.createdAtMs <= SESSION_TTL_MS) resolved else null
+        }
     }
 
     fun buildAuthorizationUri(connector: ConnectorDefinition, session: PkceSession): Result<Uri> {
@@ -125,7 +230,7 @@ class KucpOAuthManager(
         }
         val state = callbackUri.getQueryParameter("state").orEmpty()
         val code = callbackUri.getQueryParameter("code").orEmpty()
-        val session = pendingSessions.remove(state)
+        val session = consumePkceSession(context, state)
             ?: return@withContext OAuthTokenResult(false, error = "Invalid or expired OAuth state parameter (CSRF guard triggered).")
 
         if (code.isBlank()) {

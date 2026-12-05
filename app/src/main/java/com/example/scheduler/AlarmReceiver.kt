@@ -81,63 +81,64 @@ class AlarmReceiver : BroadcastReceiver() {
         val title = schedule?.title?.ifBlank { "Alarm" } ?: "Alarm"
         val message = schedule?.promptOrAction?.ifBlank { "Time to wake up!" } ?: "Alarm ringing"
         val notifId = NOTIFICATION_ID_BASE + (scheduleId.hashCode() and 0x7FFF)
+        val isBackgroundAgentSchedule = schedule != null && SchedulerEngine.isBackgroundAgentSchedule(schedule)
 
-        createNotificationChannel(context)
+        // Only fire loud TYPE_ALARM notifications for user-facing alarms/reminders, NOT silent agent polls.
+        if (!isBackgroundAgentSchedule) {
+            createNotificationChannel(context)
 
-        // Show Intent when tapped
-        val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val openPendingIntent = PendingIntent.getActivity(
+                context,
+                notifId,
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val snoozeIntent = Intent(context, AlarmReceiver::class.java).apply {
+                action = SchedulerEngine.ACTION_ALARM_SNOOZE
+                putExtra(SchedulerEngine.EXTRA_SCHEDULE_ID, scheduleId)
+            }
+            val snoozePendingIntent = PendingIntent.getBroadcast(
+                context,
+                notifId + 1,
+                snoozeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val dismissIntent = Intent(context, AlarmReceiver::class.java).apply {
+                action = SchedulerEngine.ACTION_ALARM_DISMISS
+                putExtra(SchedulerEngine.EXTRA_SCHEDULE_ID, scheduleId)
+            }
+            val dismissPendingIntent = PendingIntent.getBroadcast(
+                context,
+                notifId + 2,
+                dismissIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("⏰ $title")
+                .setContentText(message)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setContentIntent(openPendingIntent)
+                .setAutoCancel(true)
+                .setSound(alarmSound)
+                .setVibrate(longArrayOf(0, 600, 300, 600, 300, 600))
+                .addAction(0, "Snooze (10m)", snoozePendingIntent)
+                .addAction(0, "Dismiss", dismissPendingIntent)
+                .build()
+
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            notificationManager?.notify(notifId, notification)
         }
-        val openPendingIntent = PendingIntent.getActivity(
-            context,
-            notifId,
-            openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        // Snooze Intent (10 minutes)
-        val snoozeIntent = Intent(context, AlarmReceiver::class.java).apply {
-            action = SchedulerEngine.ACTION_ALARM_SNOOZE
-            putExtra(SchedulerEngine.EXTRA_SCHEDULE_ID, scheduleId)
-        }
-        val snoozePendingIntent = PendingIntent.getBroadcast(
-            context,
-            notifId + 1,
-            snoozeIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        // Dismiss Intent
-        val dismissIntent = Intent(context, AlarmReceiver::class.java).apply {
-            action = SchedulerEngine.ACTION_ALARM_DISMISS
-            putExtra(SchedulerEngine.EXTRA_SCHEDULE_ID, scheduleId)
-        }
-        val dismissPendingIntent = PendingIntent.getBroadcast(
-            context,
-            notifId + 2,
-            dismissIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("⏰ $title")
-            .setContentText(message)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setContentIntent(openPendingIntent)
-            .setAutoCancel(true)
-            .setSound(alarmSound)
-            .setVibrate(longArrayOf(0, 600, 300, 600, 300, 600))
-            .addAction(0, "Snooze (10m)", snoozePendingIntent)
-            .addAction(0, "Dismiss", dismissPendingIntent)
-            .build()
-
-        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        notificationManager?.notify(notifId, notification)
 
         // Update database and reschedule if repeating
         val now = System.currentTimeMillis()
@@ -145,7 +146,13 @@ class AlarmReceiver : BroadcastReceiver() {
             val isRecurring = schedule.scheduleType != "ONE_TIME"
             val scheduler = SchedulerEngine(context, taskDao)
             val nextRun = if (isRecurring) {
-                scheduler.calculateNextRunTimestamp(schedule.scheduleType, schedule.hour, schedule.minute, schedule.dayOfWeek)
+                scheduler.calculateNextRunTimestamp(
+                    scheduleType = schedule.scheduleType,
+                    hour = schedule.hour,
+                    minute = schedule.minute,
+                    dayOfWeek = schedule.dayOfWeek,
+                    timeZoneId = schedule.timeZoneId
+                )
             } else {
                 0L
             }
@@ -162,34 +169,10 @@ class AlarmReceiver : BroadcastReceiver() {
                 )
             }
 
-            // Execute agentic / monitoring / workflow schedules via UnifiedAgentOrchestrator
-            val upperType = schedule.scheduleType.uppercase(java.util.Locale.ROOT)
-            val isAgenticSchedule = upperType.startsWith("MONITOR_POLL_") ||
-                upperType.startsWith("INTERVAL_") ||
-                upperType.startsWith("AGENT_") ||
-                upperType == "MONTHLY" ||
-                (schedule.promptOrAction.isNotBlank() &&
-                    !schedule.promptOrAction.equals(schedule.title, ignoreCase = true) &&
-                    schedule.promptOrAction.length > 20)
-
-            if (isAgenticSchedule) {
-                try {
-                    val run = com.example.agent.UnifiedAgentOrchestrator
-                        .getInstance(context)
-                        .executeScheduledTask(schedule)
-                    val summaryNotification = NotificationCompat.Builder(context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_launcher_foreground)
-                        .setContentTitle("Kavya Agent Task: $title")
-                        .setContentText(run.finalSummary.replace(Regex("\\s+"), " ").take(160))
-                        .setStyle(NotificationCompat.BigTextStyle().bigText(run.finalSummary.take(500)))
-                        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                        .setContentIntent(openPendingIntent)
-                        .setAutoCancel(true)
-                        .build()
-                    notificationManager?.notify(notifId + 10, summaryNotification)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Scheduled agent execution failed for ${schedule.id}: ${e.message}", e)
-                }
+            // Offload agentic / monitoring / workflow schedules out of BroadcastReceiver.goAsync()
+            // into ScheduledTaskExecutionService to prevent 10s BroadcastReceiver ANRs.
+            if (isBackgroundAgentSchedule) {
+                ScheduledTaskExecutionService.enqueue(context, schedule.id)
             }
         }
     }
@@ -236,7 +219,13 @@ class AlarmReceiver : BroadcastReceiver() {
             val targetTimestamp = if (schedule.nextRunTimestamp > now) {
                 schedule.nextRunTimestamp
             } else {
-                scheduler.calculateNextRunTimestamp(schedule.scheduleType, schedule.hour, schedule.minute, schedule.dayOfWeek)
+                scheduler.calculateNextRunTimestamp(
+                    scheduleType = schedule.scheduleType,
+                    hour = schedule.hour,
+                    minute = schedule.minute,
+                    dayOfWeek = schedule.dayOfWeek,
+                    timeZoneId = schedule.timeZoneId
+                )
             }
             val updated = schedule.copy(nextRunTimestamp = targetTimestamp, isActive = true)
             taskDao.updateScheduledTask(updated)

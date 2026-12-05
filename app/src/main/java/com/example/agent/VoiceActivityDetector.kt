@@ -18,8 +18,8 @@ import kotlin.math.sqrt
  */
 class VoiceActivityDetector(
     private val sampleRate: Int = 16000,
-    private val speechStartRmsThreshold: Float = 460.0f,
-    private val speechEndRmsThreshold: Float = 250.0f,
+    private val speechStartRmsThreshold: Float = 340.0f,
+    private val speechEndRmsThreshold: Float = 200.0f,
     private val minSpeechDurationMs: Long = 260L,
     private val silenceDurationMs: Long = 850L,
     private val preRollMs: Long = 300L,
@@ -39,6 +39,8 @@ class VoiceActivityDetector(
     var onSpeechActiveFrame: ((ByteArray) -> Unit)? = null
     var onSpeechEnd: ((ByteArray) -> Unit)? = null
     var onUserInterruption: (() -> Unit)? = null
+
+    private val stateLock = Any()
 
     @Volatile private var isGated: Boolean = false
     @Volatile private var isAssistantSpeaking: Boolean = false
@@ -79,10 +81,12 @@ class VoiceActivityDetector(
      * Explicit user mute gate.
      */
     fun setGated(gated: Boolean) {
-        if (this.isGated != gated) {
-            this.isGated = gated
-            if (gated) {
-                resetUtterance()
+        synchronized(stateLock) {
+            if (this.isGated != gated) {
+                this.isGated = gated
+                if (gated) {
+                    resetUtterance()
+                }
             }
         }
     }
@@ -91,43 +95,67 @@ class VoiceActivityDetector(
      * Informs VAD whether assistant is currently speaking for full-duplex interruption detection.
      */
     fun setAssistantSpeaking(speaking: Boolean) {
-        this.isAssistantSpeaking = speaking
-        if (!speaking && isSpeechDetected && silenceStartTimeMs > 0L) {
-            // Re-evaluate silence window after assistant finishes speaking
-            silenceStartTimeMs = timeProvider()
+        synchronized(stateLock) {
+            this.isAssistantSpeaking = speaking
+            if (!speaking && isSpeechDetected && silenceStartTimeMs > 0L) {
+                // Re-evaluate silence window after assistant finishes speaking
+                silenceStartTimeMs = timeProvider()
+            }
         }
     }
 
     fun isSpeechActive(): Boolean = isSpeechDetected
 
-    fun getNoiseFloor(): Float = noiseFloor
+    fun getNoiseFloor(): Float = synchronized(stateLock) { noiseFloor }
 
     /**
      * Evaluates an assembled 16-bit PCM utterance and returns a real acoustic speech confidence [0f..1f].
-     * Pure silence, all-zero buffers, or steady low-energy ambient hum score < 0.25f and are rejected
-     * before ever hitting STT transcription.
+     * Pure silence, all-zero buffers, impulsive claps/taps/applause, broadband fan noise, or steady
+     * low-energy ambient hum score < 0.20f and are rejected before ever hitting STT transcription.
      */
     fun computeUtteranceConfidence(pcmData: ByteArray): Float {
         if (pcmData.size < (minSpeechDurationMs * bytesPerMs)) return 0f
         val frameBytes = (sampleRate * 2 / 25).coerceAtLeast(640) // 40ms chunks
         var totalFrames = 0
         var speechLikeFrames = 0
+        var impulsiveFrames = 0
+        var broadbandFrames = 0
+        var currentConsecutiveSpeechFrames = 0
+        var maxConsecutiveSpeechFrames = 0
         var maxRms = 0f
         var speechRmsSum = 0f
-        val effectiveFloor = maxOf(noiseFloor, MIN_NOISE_FLOOR)
+        val effectiveFloor = maxOf(getNoiseFloor(), MIN_NOISE_FLOOR)
         var offset = 0
         while (offset + frameBytes <= pcmData.size) {
             val slice = pcmData.copyOfRange(offset, offset + frameBytes)
             val m = analyzeFrameAcoustics(slice, slice.size)
             totalFrames++
             if (m.rms > maxRms) maxRms = m.rms
+            if (m.isImpulsiveClickOrPop && m.rms > effectiveFloor * 1.4f) {
+                impulsiveFrames++
+            }
+            if (m.isBroadbandNoise && m.rms > effectiveFloor * 1.4f) {
+                broadbandFrames++
+            }
             if (m.isSpeechLike && m.rms > maxOf(speechEndRmsThreshold, effectiveFloor * 1.45f)) {
                 speechLikeFrames++
                 speechRmsSum += m.rms
+                currentConsecutiveSpeechFrames++
+                if (currentConsecutiveSpeechFrames > maxConsecutiveSpeechFrames) {
+                    maxConsecutiveSpeechFrames = currentConsecutiveSpeechFrames
+                }
+            } else {
+                currentConsecutiveSpeechFrames = 0
             }
             offset += frameBytes
         }
         if (totalFrames == 0 || speechLikeFrames < MIN_VOICED_FRAMES_FOR_UTTERANCE) return 0f
+        // Require sustained contiguous voiced speech-band continuity (rejects isolated claps/applause bursts)
+        if (maxConsecutiveSpeechFrames < MIN_VOICED_FRAMES_FOR_UTTERANCE) return 0f
+        // Reject utterances dominated by percussive claps/taps or steady broadband hiss/fan noise
+        if (impulsiveFrames > 0 && impulsiveFrames * 2 >= speechLikeFrames) return 0.05f
+        if (broadbandFrames > speechLikeFrames) return 0.05f
+
         val meanSpeechRms = speechRmsSum / speechLikeFrames
         val snr = meanSpeechRms / effectiveFloor
         val voicedRatio = speechLikeFrames.toFloat() / totalFrames.toFloat()
@@ -139,131 +167,152 @@ class VoiceActivityDetector(
 
     /**
      * Processes a single 16-bit PCM mono audio frame.
+     * State mutations are protected by [stateLock], while all external callbacks are invoked
+     * strictly outside [stateLock] to prevent deadlocks or audio-thread stalls.
      */
-    @Synchronized
     fun processFrame(frame: ByteArray, length: Int) {
         if (isGated || length <= 0) return
 
         val metrics = analyzeFrameAcoustics(frame, length)
         val rms = metrics.rms
         val now = timeProvider()
+        val frameCopy = frame.copyOf(length)
 
-        // Adaptive noise floor update (only when no active speech is detected and assistant is silent)
-        // Impulsive clicks/pops must never inflate the steady-state ambient noise floor.
-        if (!isSpeechDetected && !isAssistantSpeaking && !metrics.isImpulsiveClickOrPop) {
-            if (!metrics.isSpeechLike || rms < (noiseFloor * 1.8f)) {
-                noiseFloor = if (rms <= noiseFloor) {
-                    (0.95f * noiseFloor + 0.05f * rms).coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
-                } else {
-                    val clampedTarget = minOf(rms, noiseFloor * 2.5f)
-                    (0.985f * noiseFloor + 0.015f * clampedTarget).coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
+        var triggerInterruption = false
+        var triggerSpeechStart = false
+        var activeFramePayload: ByteArray? = null
+        var completedUtterancePayload: ByteArray? = null
+
+        synchronized(stateLock) {
+            if (isGated) return
+
+            // Adaptive noise floor update (only when no active speech is detected and assistant is silent)
+            // Impulsive clicks/pops must never inflate the steady-state ambient noise floor.
+            if (!isSpeechDetected && !isAssistantSpeaking && !metrics.isImpulsiveClickOrPop) {
+                if (!metrics.isSpeechLike || rms < (noiseFloor * 1.8f)) {
+                    noiseFloor = if (rms <= noiseFloor) {
+                        (0.95f * noiseFloor + 0.05f * rms).coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
+                    } else {
+                        val clampedTarget = minOf(rms, noiseFloor * 2.5f)
+                        (0.985f * noiseFloor + 0.015f * clampedTarget).coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
+                    }
                 }
             }
-        }
 
-        // When assistant is speaking, raise onset threshold to prevent speaker echo false-starts
-        val startMultiplier = if (isAssistantSpeaking) 3.4f else 2.4f
-        val dynamicStartThreshold = maxOf(
-            speechStartRmsThreshold * (if (isAssistantSpeaking) 1.5f else 1.0f),
-            noiseFloor * startMultiplier
-        )
-        val dynamicEndThreshold = maxOf(speechEndRmsThreshold, noiseFloor * 1.5f)
+            // When assistant is speaking, raise onset threshold to prevent speaker echo false-starts
+            val startMultiplier = if (isAssistantSpeaking) 3.4f else 2.4f
+            val dynamicStartThreshold = maxOf(
+                speechStartRmsThreshold * (if (isAssistantSpeaking) 1.5f else 1.0f),
+                noiseFloor * startMultiplier
+            )
+            val dynamicEndThreshold = maxOf(speechEndRmsThreshold, noiseFloor * 1.5f)
 
-        val frameCopy = frame.copyOf(length)
-        val isValidSpeechFrame = rms > dynamicStartThreshold && metrics.isSpeechLike
+            val isValidSpeechFrame = rms > dynamicStartThreshold && metrics.isSpeechLike
 
-        if (!isSpeechDetected) {
-            // Buffer pre-roll frames
-            preRollBuffer.addLast(frameCopy)
-            currentPreRollBytes += length
-            while (currentPreRollBytes > maxPreRollBytes && preRollBuffer.isNotEmpty()) {
-                val removed = preRollBuffer.removeFirst()
-                currentPreRollBytes -= removed.size
-            }
+            if (!isSpeechDetected) {
+                // Buffer pre-roll frames
+                preRollBuffer.addLast(frameCopy)
+                currentPreRollBytes += length
+                while (currentPreRollBytes > maxPreRollBytes && preRollBuffer.isNotEmpty()) {
+                    val removed = preRollBuffer.removeFirst()
+                    currentPreRollBytes -= removed.size
+                }
 
-            if (isValidSpeechFrame) {
-                consecutiveSpeechLikeFrames++
-                val effectiveMinSpeechMs = if (isAssistantSpeaking) 160L else minSpeechDurationMs
-                if (speechStartTimeMs == 0L) {
-                    speechStartTimeMs = now
-                } else if (consecutiveSpeechLikeFrames >= 3 && now - speechStartTimeMs >= effectiveMinSpeechMs) {
-                    // Confirmed sustained human speech start
-                    isSpeechDetected = true
+                if (isValidSpeechFrame) {
+                    consecutiveSpeechLikeFrames++
+                    val effectiveMinSpeechMs = if (isAssistantSpeaking) 160L else minSpeechDurationMs
+                    if (speechStartTimeMs == 0L) {
+                        speechStartTimeMs = now
+                    } else if (consecutiveSpeechLikeFrames >= 3 && now - speechStartTimeMs >= effectiveMinSpeechMs) {
+                        // Confirmed sustained human speech start
+                        isSpeechDetected = true
+                        lastSpeechTimeMs = now
+                        silenceStartTimeMs = 0L
+                        voicedFramesInUtterance = consecutiveSpeechLikeFrames
+                        peakUtteranceRms = rms
+                        Log.d(
+                            TAG,
+                            "Speech START detected (RMS=%.1f, Floor=%.1f, ZCR=%.3f, Crest=%.2f, AssistantSpeaking=%b)".format(
+                                rms,
+                                noiseFloor,
+                                metrics.zeroCrossingRate,
+                                metrics.crestFactor,
+                                isAssistantSpeaking
+                            )
+                        )
+
+                        // Flush pre-roll buffer into utterance stream
+                        utteranceStream.reset()
+                        for (bufferedFrame in preRollBuffer) {
+                            utteranceStream.write(bufferedFrame)
+                        }
+                        preRollBuffer.clear()
+                        currentPreRollBytes = 0
+
+                        if (isAssistantSpeaking) {
+                            Log.i(TAG, "User interrupted assistant speaking!")
+                            triggerInterruption = true
+                        }
+                        triggerSpeechStart = true
+                    }
+                } else {
+                    consecutiveSpeechLikeFrames = 0
+                    speechStartTimeMs = 0L
+                }
+            } else {
+                // Active speech state
+                utteranceStream.write(frameCopy)
+                activeFramePayload = frameCopy
+                if (rms > peakUtteranceRms) peakUtteranceRms = rms
+
+                if (rms > dynamicEndThreshold && metrics.isSpeechLike) {
+                    voicedFramesInUtterance++
                     lastSpeechTimeMs = now
                     silenceStartTimeMs = 0L
-                    voicedFramesInUtterance = consecutiveSpeechLikeFrames
-                    peakUtteranceRms = rms
-                    Log.d(
-                        TAG,
-                        "Speech START detected (RMS=%.1f, Floor=%.1f, ZCR=%.3f, Crest=%.2f, AssistantSpeaking=%b)".format(
-                            rms,
-                            noiseFloor,
-                            metrics.zeroCrossingRate,
-                            metrics.crestFactor,
-                            isAssistantSpeaking
-                        )
-                    )
-
-                    // Flush pre-roll buffer into utterance stream
-                    utteranceStream.reset()
-                    for (bufferedFrame in preRollBuffer) {
-                        utteranceStream.write(bufferedFrame)
-                    }
-                    preRollBuffer.clear()
-                    currentPreRollBytes = 0
-
-                    if (isAssistantSpeaking) {
-                        Log.i(TAG, "User interrupted assistant speaking!")
-                        onUserInterruption?.invoke()
-                    }
-                    onSpeechStart?.invoke()
-                }
-            } else {
-                consecutiveSpeechLikeFrames = 0
-                speechStartTimeMs = 0L
-            }
-        } else {
-            // Active speech state
-            utteranceStream.write(frameCopy)
-            onSpeechActiveFrame?.invoke(frameCopy)
-            if (rms > peakUtteranceRms) peakUtteranceRms = rms
-
-            if (rms > dynamicEndThreshold && metrics.isSpeechLike) {
-                voicedFramesInUtterance++
-                lastSpeechTimeMs = now
-                silenceStartTimeMs = 0L
-            } else {
-                if (silenceStartTimeMs == 0L) {
-                    silenceStartTimeMs = now
-                }
-            }
-
-            val currentUtteranceDurationMs = now - (speechStartTimeMs.takeIf { it > 0 } ?: now)
-            val elapsedSilenceMs = if (silenceStartTimeMs > 0L) now - silenceStartTimeMs else 0L
-
-            if (elapsedSilenceMs >= silenceDurationMs || currentUtteranceDurationMs >= MAX_UTTERANCE_DURATION_MS) {
-                val voicedCount = voicedFramesInUtterance
-                val peakRms = peakUtteranceRms
-                val completedUtterance = utteranceStream.toByteArray()
-                resetUtterance()
-
-                val hasSubstantialSpeech = completedUtterance.size >= (minSpeechDurationMs * bytesPerMs) &&
-                    voicedCount >= MIN_VOICED_FRAMES_FOR_UTTERANCE &&
-                    peakRms >= speechStartRmsThreshold
-                if (hasSubstantialSpeech) {
-                    Log.d(TAG, "Speech END accepted (duration=${currentUtteranceDurationMs}ms, voicedFrames=$voicedCount, peakRms=$peakRms)")
-                    onSpeechEnd?.invoke(completedUtterance)
                 } else {
-                    Log.d(TAG, "Discarded low-energy/short non-speech segment (voicedFrames=$voicedCount, peakRms=$peakRms)")
+                    if (silenceStartTimeMs == 0L) {
+                        silenceStartTimeMs = now
+                    }
+                }
+
+                val currentUtteranceDurationMs = now - (speechStartTimeMs.takeIf { it > 0 } ?: now)
+                val elapsedSilenceMs = if (silenceStartTimeMs > 0L) now - silenceStartTimeMs else 0L
+
+                if (elapsedSilenceMs >= silenceDurationMs || currentUtteranceDurationMs >= MAX_UTTERANCE_DURATION_MS) {
+                    val voicedCount = voicedFramesInUtterance
+                    val peakRms = peakUtteranceRms
+                    val completedUtterance = utteranceStream.toByteArray()
+                    resetUtterance()
+
+                    val hasSubstantialSpeech = completedUtterance.size >= (minSpeechDurationMs * bytesPerMs) &&
+                        voicedCount >= MIN_VOICED_FRAMES_FOR_UTTERANCE &&
+                        peakRms >= speechStartRmsThreshold
+                    if (hasSubstantialSpeech) {
+                        Log.d(TAG, "Speech END accepted (duration=${currentUtteranceDurationMs}ms, voicedFrames=$voicedCount, peakRms=$peakRms)")
+                        completedUtterancePayload = completedUtterance
+                    } else {
+                        Log.d(TAG, "Discarded low-energy/short non-speech segment (voicedFrames=$voicedCount, peakRms=$peakRms)")
+                    }
                 }
             }
         }
+
+        // Dispatch callbacks strictly outside stateLock
+        if (triggerInterruption) {
+            onUserInterruption?.invoke()
+        }
+        if (triggerSpeechStart) {
+            onSpeechStart?.invoke()
+        }
+        activeFramePayload?.let { onSpeechActiveFrame?.invoke(it) }
+        completedUtterancePayload?.let { onSpeechEnd?.invoke(it) }
     }
 
-    @Synchronized
     fun reset() {
-        resetUtterance()
-        noiseFloor = 120.0f
+        synchronized(stateLock) {
+            resetUtterance()
+            noiseFloor = 120.0f
+        }
     }
 
     private fun resetUtterance() {
@@ -280,8 +329,9 @@ class VoiceActivityDetector(
     }
 
     /**
-     * Computes RMS, Peak, Crest Factor, Zero-Crossing Rate (ZCR), and first-difference speech-band
-     * energy ratio to reject keyboard clicks, mic pops, broadband white noise, and low-frequency wind.
+     * Computes RMS, Peak, Crest Factor, Zero-Crossing Rate (ZCR), intra-frame attack/decay envelope,
+     * and first-difference speech-band energy ratio to reject claps, applause, keyboard clicks,
+     * mic pops, broadband white/fan noise, and low-frequency wind.
      */
     fun analyzeFrameAcoustics(pcmBytes: ByteArray, length: Int = pcmBytes.size): FrameAcousticMetrics {
         val sampleCount = length / 2
@@ -339,11 +389,37 @@ class VoiceActivityDetector(
         val diffRms = sqrt(diffSquares / (sampleCount - 1).coerceAtLeast(1)).toFloat()
         val speechBandEnergyRatio = if (zeroMeanRms > 1f) diffRms / zeroMeanRms else 1f
 
-        // 1. Impulsive transient (keyboard click, tap, mic pop): extreme peak-to-RMS ratio
-        val isClickOrPop = crestFactor > 4.2f
+        // Detect sharp intra-frame percussive attack/decay envelope (hand claps, finger snaps, desk taps)
+        var hasPercussiveEnvelope = false
+        if (sampleCount >= 32 && zeroMeanRms > 50f) {
+            val subCount = 4
+            val subLen = sampleCount / subCount
+            var minSubRms = Float.MAX_VALUE
+            var maxSubRms = 0f
+            for (q in 0 until subCount) {
+                val startIdx = q * subLen
+                val endIdx = startIdx + subLen
+                var subSq = 0.0
+                for (i in startIdx until endIdx) {
+                    val centered = samples[i] - mean
+                    subSq += (centered * centered).toDouble()
+                }
+                val subRms = sqrt(subSq / subLen).toFloat()
+                if (subRms < minSubRms) minSubRms = subRms
+                if (subRms > maxSubRms) maxSubRms = subRms
+            }
+            val envelopeRatio = maxSubRms / minSubRms.coerceAtLeast(1f)
+            hasPercussiveEnvelope = maxSubRms > 120f && envelopeRatio > 5.0f && crestFactor > 2.4f
+        }
 
-        // 2. Broadband unvoiced noise / static / fan hiss: ZCR > 0.45 (>3.6 kHz dominant energy)
-        val isBroadbandNoise = zcr > 0.45f
+        // High-frequency sharp transient burst (clap snap / crisp tap)
+        val hasHighFreqTransientSpike = zeroMeanRms > 50f && speechBandEnergyRatio > 1.35f && crestFactor > 2.6f
+
+        // 1. Impulsive transient (hand clap, keyboard click, tap, mic pop)
+        val isClickOrPop = crestFactor > 3.6f || hasPercussiveEnvelope || hasHighFreqTransientSpike
+
+        // 2. Broadband unvoiced noise / static / fan hiss
+        val isBroadbandNoise = zcr > 0.45f || (zeroMeanRms > 50f && zcr > 0.36f && speechBandEnergyRatio > 1.25f)
 
         // 3. Low-frequency wind / breath rumble on mic: AC signal with very low ZCR (<0.018) and sluggish derivative
         val isLowFreqWind = zeroMeanRms > 50f && zcr < 0.018f && speechBandEnergyRatio < 0.12f

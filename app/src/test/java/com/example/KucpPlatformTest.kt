@@ -62,9 +62,21 @@ class KucpPlatformTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        SsrfPolicyValidator.dnsResolverOverride = { host ->
+            if (host.endsWith(".example.com") || host == "example.com" || host.endsWith(".example")) {
+                arrayOf(java.net.InetAddress.getByAddress(host, byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+            } else {
+                java.net.InetAddress.getAllByName(host)
+            }
+        }
         runBlocking(kotlinx.coroutines.Dispatchers.IO) {
             AppDatabase.getDatabase(context).clearAllTables()
         }
+    }
+
+    @org.junit.After
+    fun tearDown() {
+        SsrfPolicyValidator.dnsResolverOverride = null
     }
 
     private fun mockHttpClient(handler: (okhttp3.Request, String) -> Response): OkHttpClient {

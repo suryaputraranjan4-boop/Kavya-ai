@@ -2,6 +2,7 @@ package com.example.kucp
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import com.example.data.AppDatabase
 import com.example.kucp.android.AndroidCapabilityPermissionStatus
 import com.example.kucp.android.AndroidNativeIntegrationProvider
@@ -73,6 +74,8 @@ class KucpGateway private constructor(
     httpClient: OkHttpClient = RestApiRuntime.defaultHttpClient()
 ) {
     companion object {
+        private const val TAG = "KucpGateway"
+
         @Volatile
         private var instance: KucpGateway? = null
 
@@ -97,7 +100,7 @@ class KucpGateway private constructor(
     val graphqlRuntime = GraphqlRuntime(httpClient)
     val mcpRuntime = McpClientRuntime(httpClient)
     val realtimeRuntime = WebhookWebSocketA2aGrpcRuntime(httpClient)
-    val oauthManager = KucpOAuthManager(httpClient)
+    val oauthManager = KucpOAuthManager(httpClient, appContext)
     val discoveryEngine = IntegrationDiscoveryEngine(httpClient)
     val pluginRuntime = SandboxedPluginRuntime(httpClient)
     val toolRegistry = DynamicToolRegistry()
@@ -165,7 +168,9 @@ class KucpGateway private constructor(
                     try { json.decodeFromString<ToolDescriptor>(te.descriptorJson) } catch (_: Exception) { null }
                 }
                 toolRegistry.registerConnectorAndTools(def, tools)
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to reload connector '${ce.id}' from database", e)
+            }
         }
 
         val pluginEntities = dao.getAllPlugins()
@@ -177,7 +182,9 @@ class KucpGateway private constructor(
                     pluginRuntime.syntheticConnectorFor(manifest, pe.enabled),
                     pluginRuntime.pluginToolsToDescriptors(manifest, pe.enabled)
                 )
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to reload plugin '${pe.pluginId}' from database", e)
+            }
         }
 
         _webhooks.value = dao.getAllWebhooks().mapNotNull { we ->
@@ -490,10 +497,11 @@ class KucpGateway private constructor(
             ConnectorProtocol.MCP -> {
                 val initRes = mcpRuntime.initializeSession(appContext, conn)
                 if (initRes.isFailure) {
-                    val err = SecretRedactor.redact(initRes.exceptionOrNull()?.message)
+                    val failure = initRes.exceptionOrNull() ?: IllegalStateException("MCP session initialization failed.")
+                    val err = SecretRedactor.redact(failure.message)
                     toolRegistry.updateHealth(connectorId, false, 0L, ConnectorStatus.ERROR, err)
                     recordAudit(connectorId, "", "MCP_CONNECT", "FAILED", ToolRiskLevel.LOW, err)
-                    return Result.failure(initRes.exceptionOrNull()!!)
+                    return Result.failure(failure)
                 }
                 val started = System.currentTimeMillis()
                 val toolsRes = mcpRuntime.listTools(appContext, conn)
@@ -503,11 +511,12 @@ class KucpGateway private constructor(
                     saveConnectorAndTools(conn.copy(status = ConnectorStatus.CONNECTED), discoveredTools)
                     toolRegistry.updateHealth(connectorId, true, latency, ConnectorStatus.CONNECTED)
                     recordAudit(connectorId, "", "MCP_DISCOVER_TOOLS", "SUCCESS", ToolRiskLevel.LOW, "Synced ${discoveredTools.size} MCP tools")
-                    Result.success(toolRegistry.health.value[connectorId]!!)
+                    Result.success(toolRegistry.health.value[connectorId] ?: ConnectorHealth(connectorId, ConnectorStatus.CONNECTED, latencyMs = latency))
                 } else {
-                    val err = SecretRedactor.redact(toolsRes.exceptionOrNull()?.message)
+                    val failure = toolsRes.exceptionOrNull() ?: IllegalStateException("MCP tool discovery failed.")
+                    val err = SecretRedactor.redact(failure.message)
                     toolRegistry.updateHealth(connectorId, false, latency, ConnectorStatus.ERROR, err)
-                    Result.failure(toolsRes.exceptionOrNull()!!)
+                    Result.failure(failure)
                 }
             }
             ConnectorProtocol.GRAPHQL -> {
@@ -519,17 +528,19 @@ class KucpGateway private constructor(
                     saveConnectorAndTools(conn.copy(status = ConnectorStatus.CONNECTED), discovered)
                     toolRegistry.updateHealth(connectorId, true, latency, ConnectorStatus.CONNECTED)
                     recordAudit(connectorId, "", "GRAPHQL_INTROSPECT", "SUCCESS", ToolRiskLevel.LOW, "Discovered ${discovered.size} GraphQL ops")
-                    Result.success(toolRegistry.health.value[connectorId]!!)
+                    Result.success(toolRegistry.health.value[connectorId] ?: ConnectorHealth(connectorId, ConnectorStatus.CONNECTED, latencyMs = latency))
                 } else {
                     val ping = graphqlRuntime.healthCheck(appContext, conn)
                     if (ping.isSuccess) {
+                        val pingLatency = ping.getOrThrow()
                         saveConnectorAndTools(conn.copy(status = ConnectorStatus.CONNECTED), toolRegistry.getToolsForConnector(connectorId))
-                        toolRegistry.updateHealth(connectorId, true, ping.getOrThrow(), ConnectorStatus.CONNECTED)
-                        Result.success(toolRegistry.health.value[connectorId]!!)
+                        toolRegistry.updateHealth(connectorId, true, pingLatency, ConnectorStatus.CONNECTED)
+                        Result.success(toolRegistry.health.value[connectorId] ?: ConnectorHealth(connectorId, ConnectorStatus.CONNECTED, latencyMs = pingLatency))
                     } else {
-                        val err = SecretRedactor.redact(ping.exceptionOrNull()?.message)
+                        val failure = ping.exceptionOrNull() ?: IllegalStateException("GraphQL health check failed.")
+                        val err = SecretRedactor.redact(failure.message)
                         toolRegistry.updateHealth(connectorId, false, latency, ConnectorStatus.ERROR, err)
-                        Result.failure(ping.exceptionOrNull()!!)
+                        Result.failure(failure)
                     }
                 }
             }
@@ -547,7 +558,7 @@ class KucpGateway private constructor(
                         saveConnectorAndTools(updatedConn, toolRegistry.getToolsForConnector(connectorId))
                         toolRegistry.updateHealth(connectorId, true, latency, ConnectorStatus.CONNECTED)
                         recordAudit(connectorId, "", "A2A_DISCOVER", "SUCCESS", ToolRiskLevel.LOW, "Verified A2A Agent Card")
-                        Result.success(toolRegistry.health.value[connectorId]!!)
+                        Result.success(toolRegistry.health.value[connectorId] ?: ConnectorHealth(connectorId, ConnectorStatus.CONNECTED, latencyMs = latency))
                     },
                     onFailure = { err ->
                         val msg = SecretRedactor.redact(err.message)
@@ -563,7 +574,7 @@ class KucpGateway private constructor(
                         saveConnectorAndTools(conn.copy(status = ConnectorStatus.CONNECTED), toolRegistry.getToolsForConnector(connectorId))
                         toolRegistry.updateHealth(connectorId, true, lat, ConnectorStatus.CONNECTED)
                         recordAudit(connectorId, "", "CONNECTOR_PING", "SUCCESS", ToolRiskLevel.LOW, "HTTP check OK (${lat}ms)")
-                        Result.success(toolRegistry.health.value[connectorId]!!)
+                        Result.success(toolRegistry.health.value[connectorId] ?: ConnectorHealth(connectorId, ConnectorStatus.CONNECTED, latencyMs = lat))
                     },
                     onFailure = { err ->
                         val msg = SecretRedactor.redact(err.message)
@@ -873,7 +884,9 @@ class KucpGateway private constructor(
                 )
             )
             _auditEvents.value = (listOf(ev) + _auditEvents.value).take(200)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to persist KUCP audit event '${ev.action}'", e)
+        }
     }
 
     suspend fun clearAuditLog() {

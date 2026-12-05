@@ -69,6 +69,9 @@ object SsrfPolicyValidator {
         "fd00:ec2::254"
     )
 
+    @Volatile
+    internal var dnsResolverOverride: ((String) -> Array<InetAddress>)? = null
+
     fun validateUrl(
         rawUrl: String,
         allowLocalDev: Boolean = false,
@@ -150,14 +153,10 @@ object SsrfPolicyValidator {
     private fun checkHostAddresses(host: String, allowLocalDev: Boolean): SecurityValidationResult {
         val bare = host.removePrefix("[").removeSuffix("]")
         val addresses: Array<InetAddress> = try {
-            InetAddress.getAllByName(bare)
+            val resolver = dnsResolverOverride
+            if (resolver != null) resolver(bare) else InetAddress.getAllByName(bare)
         } catch (_: Exception) {
-            // If offline or unresolvable DNS name in unit test/staging, rely on literal checks above
-            return if (isIpLiteral(bare)) {
-                SecurityValidationResult(false, "Invalid IP literal '$host'.")
-            } else {
-                SecurityValidationResult(true)
-            }
+            return SecurityValidationResult(false, "SSRF Guard: Unable to resolve host '$host'.")
         }
 
         for (addr in addresses) {

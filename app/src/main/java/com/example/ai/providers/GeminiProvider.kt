@@ -22,7 +22,10 @@ import java.io.InputStreamReader
  * Requirement 1: Gemini AI Provider — The primary orchestrator of Kavya.
  * Implements real network requests, streaming, and error handling.
  */
-class GeminiProvider : AIProvider {
+class GeminiProvider(
+    private val apiServiceProvider: () -> GeminiApiService = { RetrofitClient.service },
+    private val okHttpClientProvider: () -> okhttp3.OkHttpClient = { RetrofitClient.okHttpClient }
+) : AIProvider {
 
     companion object {
         private const val TAG = "KavyaGeminiProvider"
@@ -106,7 +109,7 @@ class GeminiProvider : AIProvider {
             )
         }
 
-        val models = GeminiModelRegistry.CHAT_MODEL_TIERS
+        val models = GeminiModelRegistry.resolveApiModelFallbackChain(AppPreferences.getGeminiModel(context))
 
         val contents = listOf(Content(role = "user", parts = listOf(Part(text = prompt))))
         val request = GenerateContentRequest(
@@ -118,10 +121,11 @@ class GeminiProvider : AIProvider {
 
         var lastError: String? = null
         val startTime = System.currentTimeMillis()
+        val apiService = apiServiceProvider()
 
         for (model in models) {
             try {
-                val response = RetrofitClient.service.generateContent(
+                val response = apiService.generateContent(
                     model = model,
                     apiKey = apiKey,
                     request = request
@@ -182,8 +186,8 @@ class GeminiProvider : AIProvider {
             return@flow
         }
 
-        val targetModel = modelOverride?.ifBlank { null } ?: GeminiModelRegistry.DEFAULT_AGENT_MODEL
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$targetModel:streamGenerateContent?alt=sse"
+        val requestedModel = modelOverride?.ifBlank { null } ?: AppPreferences.getGeminiModel(context)
+        val models = GeminiModelRegistry.resolveApiModelFallbackChain(requestedModel)
 
         val contentsArray = JSONArray().apply {
             put(JSONObject().apply {
@@ -206,56 +210,90 @@ class GeminiProvider : AIProvider {
         }
 
         val mediaType = "application/json; charset=utf-8".toMediaType()
-        val request = Request.Builder()
-            .url(url)
-            .header("x-goog-api-key", apiKey)
-            .header("Accept", "text/event-stream")
-            .post(payload.toString().toRequestBody(mediaType))
-            .build()
+        val payloadString = payload.toString()
+        val client = okHttpClientProvider()
+        var lastError: String? = null
 
-        try {
-            RetrofitClient.okHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val err = handleError(response.code, response.body?.string())
-                    emit(err)
-                    return@flow
-                }
+        for ((index, model) in models.withIndex()) {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse"
+            val request = Request.Builder()
+                .url(url)
+                .header("x-goog-api-key", apiKey)
+                .header("Accept", "text/event-stream")
+                .post(payloadString.toRequestBody(mediaType))
+                .build()
 
-                val stream = response.body?.byteStream()
-                if (stream != null) {
-                    BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
-                        var line: String?
-                        while (reader.readLine().also { line = it } != null) {
-                            val l = line?.trim() ?: continue
-                            if (l.startsWith("data:")) {
-                                val data = l.removePrefix("data:").trim()
-                                if (data.isBlank() || data == "[DONE]") continue
-                                try {
-                                    val json = JSONObject(data)
-                                    val candidates = json.optJSONArray("candidates")
-                                    val first = candidates?.optJSONObject(0)
-                                    val content = first?.optJSONObject("content")
-                                    val parts = content?.optJSONArray("parts")
-                                    if (parts != null && parts.length() > 0) {
-                                        val sb = StringBuilder()
-                                        for (idx in 0 until parts.length()) {
-                                            val partText = parts.optJSONObject(idx)?.optString("text", "") ?: ""
-                                            if (partText.isNotEmpty()) sb.append(partText)
+            try {
+                var shouldRetryNextModel = false
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val code = response.code
+                        val errBody = response.body?.string()
+                        lastError = handleError(code, errBody)
+                        val isModelNotFound = code == 404 ||
+                            (code == 400 && (
+                                errBody?.contains("model", ignoreCase = true) == true ||
+                                    errBody?.contains("not found", ignoreCase = true) == true ||
+                                    errBody?.contains("not supported", ignoreCase = true) == true
+                                ))
+                        if (isModelNotFound && index < models.lastIndex) {
+                            Log.w(TAG, "Gemini stream $model returned HTTP $code; falling back to next model.")
+                            shouldRetryNextModel = true
+                            return@use
+                        }
+                        emit(lastError!!)
+                        return@flow
+                    }
+
+                    val stream = response.body?.byteStream()
+                    if (stream != null) {
+                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                            var line: String?
+                            while (reader.readLine().also { line = it } != null) {
+                                val l = line?.trim() ?: continue
+                                if (l.startsWith("data:")) {
+                                    val data = l.removePrefix("data:").trim()
+                                    if (data.isBlank() || data == "[DONE]") continue
+                                    try {
+                                        val json = JSONObject(data)
+                                        val candidates = json.optJSONArray("candidates")
+                                        val first = candidates?.optJSONObject(0)
+                                        val content = first?.optJSONObject("content")
+                                        val parts = content?.optJSONArray("parts")
+                                        if (parts != null && parts.length() > 0) {
+                                            val sb = StringBuilder()
+                                            for (idx in 0 until parts.length()) {
+                                                val partText = parts.optJSONObject(idx)?.optString("text", "") ?: ""
+                                                if (partText.isNotEmpty()) sb.append(partText)
+                                            }
+                                            if (sb.isNotEmpty()) {
+                                                emit(sb.toString())
+                                            }
                                         }
-                                        if (sb.isNotEmpty()) {
-                                            emit(sb.toString())
-                                        }
+                                    } catch (ignored: Exception) {
+                                        Log.w(TAG, "Skipped malformed SSE chunk: ${ignored.message}")
                                     }
-                                } catch (ignored: Exception) {}
+                                }
                             }
                         }
                     }
+                    return@flow
+                }
+                if (shouldRetryNextModel) continue
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                lastError = handleError(-1, e.localizedMessage)
+                Log.w(TAG, "Gemini stream $model failed (${e.javaClass.simpleName}): ${e.message}")
+                if (index == models.lastIndex) {
+                    emit(lastError!!)
+                    return@flow
                 }
             }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            emit(handleError(-1, e.localizedMessage))
+        }
+
+        if (!lastError.isNullOrBlank()) {
+            emit(lastError!!)
         }
     }.flowOn(Dispatchers.IO)
 

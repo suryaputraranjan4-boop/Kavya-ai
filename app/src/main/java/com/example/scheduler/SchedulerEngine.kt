@@ -30,6 +30,17 @@ class SchedulerEngine(
         const val EXTRA_SCHEDULE_ID = "extra_schedule_id"
         const val ACTION_ALARM_SNOOZE = "com.example.action.ALARM_SNOOZE"
         const val ACTION_ALARM_DISMISS = "com.example.action.ALARM_DISMISS"
+
+        fun isBackgroundAgentSchedule(schedule: ScheduledTaskEntity): Boolean {
+            val upperType = schedule.scheduleType.trim().uppercase(java.util.Locale.ROOT)
+            val upperPrompt = schedule.promptOrAction.trim().uppercase(java.util.Locale.ROOT)
+            return upperType.startsWith("AGENT_") ||
+                upperType.startsWith("INTERVAL_") ||
+                upperType.startsWith("MONITOR_POLL_") ||
+                upperPrompt.startsWith("AGENT_TASK:") ||
+                upperPrompt.startsWith("WORKFLOW:") ||
+                upperPrompt.startsWith("MONITOR:")
+        }
     }
 
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
@@ -42,9 +53,11 @@ class SchedulerEngine(
         scheduleType: String, // ONE_TIME, DAILY, WEEKLY, WEEKDAYS
         hour: Int,
         minute: Int,
-        dayOfWeek: Int = -1
+        dayOfWeek: Int = -1,
+        timeZoneId: String = TimeZone.getDefault().id
     ): ScheduledTaskEntity = withContext(Dispatchers.IO) {
-        val nextRun = calculateNextRunTimestamp(scheduleType, hour, minute, dayOfWeek)
+        val resolvedTz = timeZoneId.ifBlank { TimeZone.getDefault().id }
+        val nextRun = calculateNextRunTimestamp(scheduleType, hour, minute, dayOfWeek, resolvedTz)
         val schedule = ScheduledTaskEntity(
             id = UUID.randomUUID().toString(),
             title = title,
@@ -54,12 +67,13 @@ class SchedulerEngine(
             minute = minute,
             dayOfWeek = dayOfWeek,
             isActive = true,
-            nextRunTimestamp = nextRun
+            nextRunTimestamp = nextRun,
+            timeZoneId = resolvedTz
         )
 
         taskDao.insertScheduledTask(schedule)
         scheduleSystemAlarm(schedule)
-        Log.d(TAG, "Created persistent schedule ${schedule.id} for $hour:$minute (Next: $nextRun)")
+        Log.d(TAG, "Created persistent schedule ${schedule.id} for $hour:$minute (tz=$resolvedTz, Next: $nextRun)")
         return@withContext schedule
     }
 
@@ -77,12 +91,13 @@ class SchedulerEngine(
         timeZoneId: String = TimeZone.getDefault().id
     ): ScheduledTaskEntity = withContext(Dispatchers.IO) {
         val normalizedDay = dayOfWeek ?: -1
+        val resolvedTz = timeZoneId.ifBlank { TimeZone.getDefault().id }
         val nextRun = calculateNextRunTimestamp(
             scheduleType = scheduleType,
             hour = hour,
             minute = minute,
             dayOfWeek = normalizedDay,
-            timeZoneId = timeZoneId
+            timeZoneId = resolvedTz
         )
         val schedule = ScheduledTaskEntity(
             id = UUID.randomUUID().toString(),
@@ -93,11 +108,12 @@ class SchedulerEngine(
             minute = minute,
             dayOfWeek = normalizedDay,
             isActive = true,
-            nextRunTimestamp = nextRun
+            nextRunTimestamp = nextRun,
+            timeZoneId = resolvedTz
         )
         taskDao.insertScheduledTask(schedule)
         scheduleSystemAlarm(schedule)
-        Log.d(TAG, "Created advanced schedule ${schedule.id} ($scheduleType, tz=$timeZoneId, next=$nextRun)")
+        Log.d(TAG, "Created advanced schedule ${schedule.id} ($scheduleType, tz=$resolvedTz, next=$nextRun)")
         schedule
     }
 
@@ -109,7 +125,13 @@ class SchedulerEngine(
         val now = System.currentTimeMillis()
         val summary = com.example.agent.UnifiedAgentOrchestrator.getInstance(context).executeScheduledTask(schedule)
         val next = if (schedule.scheduleType != "ONE_TIME") {
-            calculateNextRunTimestamp(schedule.scheduleType, schedule.hour, schedule.minute, schedule.dayOfWeek)
+            calculateNextRunTimestamp(
+                scheduleType = schedule.scheduleType,
+                hour = schedule.hour,
+                minute = schedule.minute,
+                dayOfWeek = schedule.dayOfWeek,
+                timeZoneId = schedule.timeZoneId
+            )
         } else {
             schedule.nextRunTimestamp
         }
@@ -140,7 +162,13 @@ class SchedulerEngine(
         for (item in active) {
             if (item.nextRunTimestamp in 1..now) {
                 Log.d(TAG, "Triggering due schedule: ${item.title}")
-                val next = calculateNextRunTimestamp(item.scheduleType, item.hour, item.minute, item.dayOfWeek)
+                val next = calculateNextRunTimestamp(
+                    scheduleType = item.scheduleType,
+                    hour = item.hour,
+                    minute = item.minute,
+                    dayOfWeek = item.dayOfWeek,
+                    timeZoneId = item.timeZoneId
+                )
                 val isStillActive = item.scheduleType != "ONE_TIME"
                 taskDao.updateScheduledTaskRunTimes(item.id, now, if (isStillActive) next else 0L)
                 if (!isStillActive) {
@@ -240,25 +268,38 @@ class SchedulerEngine(
             flags
         )
 
-        try {
-            val showIntent = Intent(context, com.example.MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
-            val showPendingIntent = PendingIntent.getActivity(
-                context,
-                schedule.id.hashCode(),
-                showIntent,
-                flags
-            )
-            val alarmClockInfo = AlarmManager.AlarmClockInfo(
-                schedule.nextRunTimestamp,
-                showPendingIntent
-            )
-            alarmManager.setAlarmClock(alarmClockInfo, pendingIntent)
-            Log.i(TAG, "Scheduled alarm clock for ${schedule.title} at ${schedule.nextRunTimestamp}")
-        } catch (e: Exception) {
-            Log.w(TAG, "setAlarmClock not permitted, falling back to setExactAndAllowWhileIdle: ${e.message}")
+        val isAgentBackground = isBackgroundAgentSchedule(schedule)
+        val canUseExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+
+        if (!isAgentBackground && canUseExact) {
             try {
+                val showIntent = Intent(context, com.example.MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                val showPendingIntent = PendingIntent.getActivity(
+                    context,
+                    schedule.id.hashCode(),
+                    showIntent,
+                    flags
+                )
+                val alarmClockInfo = AlarmManager.AlarmClockInfo(
+                    schedule.nextRunTimestamp,
+                    showPendingIntent
+                )
+                alarmManager.setAlarmClock(alarmClockInfo, pendingIntent)
+                Log.i(TAG, "Scheduled alarm clock for ${schedule.title} at ${schedule.nextRunTimestamp}")
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "setAlarmClock not permitted, falling back to exact/inexact alarm: ${e.message}")
+            }
+        }
+
+        try {
+            if (canUseExact) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     alarmManager.setExactAndAllowWhileIdle(
                         AlarmManager.RTC_WAKEUP,
@@ -272,8 +313,24 @@ class SchedulerEngine(
                         pendingIntent
                     )
                 }
-            } catch (secEx: SecurityException) {
-                Log.w(TAG, "Exact alarm permission not granted, falling back to inexact alarm: ${secEx.message}")
+                Log.i(TAG, "Scheduled exact wakeup alarm for ${schedule.title} at ${schedule.nextRunTimestamp}")
+            } else {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        schedule.nextRunTimestamp,
+                        pendingIntent
+                    )
+                } else {
+                    alarmManager.set(AlarmManager.RTC_WAKEUP, schedule.nextRunTimestamp, pendingIntent)
+                }
+                Log.i(TAG, "Scheduled inexact allow-while-idle alarm for ${schedule.title} at ${schedule.nextRunTimestamp}")
+            }
+        } catch (secEx: SecurityException) {
+            Log.w(TAG, "Exact alarm permission not granted, falling back to inexact alarm: ${secEx.message}")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, schedule.nextRunTimestamp, pendingIntent)
+            } else {
                 alarmManager.set(AlarmManager.RTC_WAKEUP, schedule.nextRunTimestamp, pendingIntent)
             }
         }

@@ -97,8 +97,11 @@ class KavyaRecognitionService : RecognitionService() {
             activeCallingUid = callerUid
         }
 
-        Log.i(TAG, "RecognitionService.onStartListening invoked (offline=${strictOffline || preferOffline}, lang=${requestedLanguage ?: "default"})")
+        val useOffline = strictOffline || preferOffline
+        Log.i(TAG, "RecognitionService.onStartListening invoked (offline=$useOffline, lang=${requestedLanguage ?: "default"})")
+        val startSeq = engine.currentTranscriptSequence()
         engine.setSessionLanguageHint(requestedLanguage)
+        engine.setSessionPreferOffline(useOffline)
 
         val started = engine.startListening()
         if (!started) {
@@ -109,17 +112,19 @@ class KavyaRecognitionService : RecognitionService() {
                 }
             }
             engine.setSessionLanguageHint(null)
+            engine.setSessionPreferOffline(false)
             runCatching { listener.error(SpeechRecognizer.ERROR_AUDIO) }
             return
         }
 
         runCatching { listener.readyForSpeech(Bundle()) }
-        val previousTranscript = engine.lastTranscript.value
 
         val job = serviceScope.launch {
             try {
                 val result = withTimeoutOrNull(12_000L) {
-                    engine.lastTranscript.first { it.isNotBlank() && it != previousTranscript }
+                    engine.transcriptEvents.first { (seq, text) ->
+                        seq > startSeq && text.isNotBlank()
+                    }.second
                 }
                 if (!result.isNullOrBlank()) {
                     val bundle = Bundle().apply {
@@ -135,6 +140,7 @@ class KavyaRecognitionService : RecognitionService() {
                 }
             } finally {
                 engine.setSessionLanguageHint(null)
+                engine.setSessionPreferOffline(false)
                 synchronized(sessionLock) {
                     if (activeListener === listener) {
                         activeListener = null
@@ -160,7 +166,10 @@ class KavyaRecognitionService : RecognitionService() {
             activeListener = null
             activeCallingUid = -1
         }
-        MicrophoneEngine.getExistingInstance()?.setSessionLanguageHint(null)
+        MicrophoneEngine.getExistingInstance()?.let {
+            it.setSessionLanguageHint(null)
+            it.setSessionPreferOffline(false)
+        }
     }
 
     override fun onStopListening(listener: Callback?) {
@@ -174,7 +183,10 @@ class KavyaRecognitionService : RecognitionService() {
             activeListener = null
             activeCallingUid = -1
         }
-        MicrophoneEngine.getExistingInstance()?.setSessionLanguageHint(null)
+        MicrophoneEngine.getExistingInstance()?.let {
+            it.setSessionLanguageHint(null)
+            it.setSessionPreferOffline(false)
+        }
         runCatching { listener?.endOfSpeech() }
     }
 
@@ -185,7 +197,10 @@ class KavyaRecognitionService : RecognitionService() {
             activeListener = null
             activeCallingUid = -1
         }
-        MicrophoneEngine.getExistingInstance()?.setSessionLanguageHint(null)
+        MicrophoneEngine.getExistingInstance()?.let {
+            it.setSessionLanguageHint(null)
+            it.setSessionPreferOffline(false)
+        }
         serviceScope.cancel()
         super.onDestroy()
     }

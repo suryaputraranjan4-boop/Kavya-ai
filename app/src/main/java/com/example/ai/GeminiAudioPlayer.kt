@@ -151,7 +151,9 @@ class GeminiAudioPlayer(
                 @Suppress("DEPRECATION")
                 am.abandonAudioFocus(focusChangeListener)
             }
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to abandon speech audio focus", t)
+        }
     }
 
     @Volatile private var audioTrack: AudioTrack? = null
@@ -210,7 +212,9 @@ class GeminiAudioPlayer(
         }
         try {
             existing?.release()
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to release previous AudioTrack", e)
+        }
 
         val minBufSize = AudioTrack.getMinBufferSize(
             sampleRate,
@@ -484,7 +488,9 @@ class GeminiAudioPlayer(
         try {
             currentTempFile?.delete()
             currentTempFile = null
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to delete temporary audio file", e)
+        }
         if (mediaPlayer != null) {
             try {
                 if (mediaPlayer?.isPlaying == true) {
@@ -531,6 +537,8 @@ class GeminiAudioPlayer(
         captionListeners.clear()
         try {
             pcmExecutor.shutdownNow()
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to shut down PCM playback executor", e)
+        }
     }
 }

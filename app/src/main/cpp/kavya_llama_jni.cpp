@@ -94,6 +94,17 @@ static std::string jstringToString(JNIEnv *env, jstring value) {
     return result;
 }
 
+static jbyteArray stringToUtf8ByteArray(JNIEnv *env, const std::string &value) {
+    const jsize len = static_cast<jsize>(value.size());
+    jbyteArray arr = env->NewByteArray(len);
+    if (!arr) return nullptr;
+    if (len > 0) {
+        env->SetByteArrayRegion(
+                arr, 0, len, reinterpret_cast<const jbyte *>(value.data()));
+    }
+    return arr;
+}
+
 static std::string runLlamaCompletion(
         KavyaLlamaHandle *handle,
         const std::string &prompt,
@@ -171,8 +182,6 @@ static std::string runLlamaCompletion(
         char piece[256];
         const int n = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, true);
         if (n > 0) output.append(piece, n);
-
-        llama_sampler_accept(sampler.get(), token);
 
         batch.n_tokens = 1;
         batch.token[0] = token;
@@ -297,8 +306,6 @@ static std::string runMtmdMultimodalCompletion(
         const int n = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, true);
         if (n > 0) output.append(piece, n);
 
-        llama_sampler_accept(sampler.get(), token);
-
         batch.n_tokens = 1;
         batch.token[0] = token;
         batch.pos[0] = n_past++;
@@ -382,16 +389,16 @@ Java_com_example_ai_offline_LlamaCppEngine_nativeLoadMultimodal(
     return reinterpret_cast<jlong>(handle);
 }
 
-extern "C" JNIEXPORT jstring JNICALL
+extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_example_ai_offline_LlamaCppEngine_nativeGenerate(
         JNIEnv *env, jobject /*thiz*/, jlong handlePtr, jstring promptValue, jint maxTokens) {
     auto *handle = reinterpret_cast<KavyaLlamaHandle *>(handlePtr);
     const std::string prompt = jstringToString(env, promptValue);
     const std::string output = runLlamaCompletion(handle, prompt, maxTokens);
-    return env->NewStringUTF(output.c_str());
+    return stringToUtf8ByteArray(env, output);
 }
 
-extern "C" JNIEXPORT jstring JNICALL
+extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_example_ai_offline_LlamaCppEngine_nativeGenerateMultimodal(
         JNIEnv *env,
         jobject /*thiz*/,
@@ -403,19 +410,19 @@ Java_com_example_ai_offline_LlamaCppEngine_nativeGenerateMultimodal(
         jint maxTokens) {
     auto *handle = reinterpret_cast<KavyaLlamaHandle *>(handlePtr);
     if (!handle || !handle->model || !handle->mtmdCtx || handle->mmprojPath.empty()) {
-        return env->NewStringUTF("");
+        return stringToUtf8ByteArray(env, "");
     }
     if (!rgbBytes || width <= 0 || height <= 0) {
-        return env->NewStringUTF("");
+        return stringToUtf8ByteArray(env, "");
     }
     const jsize byteLen = env->GetArrayLength(rgbBytes);
     const int64_t requiredBytes = static_cast<int64_t>(width) * static_cast<int64_t>(height) * 3LL;
     if (requiredBytes <= 0 || static_cast<int64_t>(byteLen) < requiredBytes) {
-        return env->NewStringUTF("");
+        return stringToUtf8ByteArray(env, "");
     }
 
     jbyte *rawRgb = env->GetByteArrayElements(rgbBytes, nullptr);
-    if (!rawRgb) return env->NewStringUTF("");
+    if (!rawRgb) return stringToUtf8ByteArray(env, "");
 
     std::vector<unsigned char> rgbCopy(
             reinterpret_cast<unsigned char *>(rawRgb),
@@ -425,7 +432,7 @@ Java_com_example_ai_offline_LlamaCppEngine_nativeGenerateMultimodal(
     const std::string prompt = jstringToString(env, promptValue);
     const std::string output = runMtmdMultimodalCompletion(
             handle, rgbCopy.data(), width, height, prompt, maxTokens);
-    return env->NewStringUTF(output.c_str());
+    return stringToUtf8ByteArray(env, output);
 }
 
 extern "C" JNIEXPORT void JNICALL

@@ -50,5 +50,6 @@ data class ScheduledTaskEntity(
     val isActive: Boolean = true,
     val lastRunTimestamp: Long = 0L,
     val nextRunTimestamp: Long = 0L,
+    val timeZoneId: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )

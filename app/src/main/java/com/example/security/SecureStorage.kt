@@ -2,13 +2,17 @@ package com.example.security
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.security.UnrecoverableKeyException
 import java.security.spec.KeySpec
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -43,6 +47,34 @@ object SecureStorage {
     @Volatile
     private var fallbackKeyCache: SecretKey? = null
 
+    private val warmupExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "KavyaSecureStorageWarmup").apply { isDaemon = true }
+    }
+
+    @Volatile
+    internal var primaryKeyProviderOverride: (() -> SecretKey?)? = null
+
+    internal fun resetForTest() {
+        fallbackKeyCache = null
+        primaryKeyProviderOverride = null
+    }
+
+    /**
+     * Pre-warms the PBKDF2 fallback secret key on a background thread so UI/main-thread
+     * credential checks never incur cold PBKDF2 derivation latency.
+     */
+    fun warmUpFallbackKeyAsync(context: Context) {
+        if (fallbackKeyCache != null) return
+        val appContext = context.applicationContext
+        warmupExecutor.execute {
+            try {
+                getFallbackSecretKey(appContext)
+            } catch (e: Exception) {
+                Log.w(TAG, "Background fallback key warmup failed (${e.javaClass.simpleName}).")
+            }
+        }
+    }
+
     private fun getPrefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
     }
@@ -51,32 +83,91 @@ object SecureStorage {
         return context.getSharedPreferences(META_PREFS_FILE, Context.MODE_PRIVATE)
     }
 
+    private fun deleteCorruptedKeyAlias() {
+        try {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
+            keyStore.load(null)
+            if (keyStore.containsAlias(KEY_ALIAS)) {
+                keyStore.deleteEntry(KEY_ALIAS)
+                Log.w(TAG, "Deleted invalidated/unrecoverable KeyStore alias '$KEY_ALIAS'.")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to delete corrupted KeyStore alias (${e.javaClass.simpleName}).")
+        }
+    }
+
+    private fun generateKeyStoreSecretKey(): SecretKey {
+        val keyGenerator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            ANDROID_KEYSTORE
+        )
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+
     /**
      * Primary: Retrieves or generates an Android KeyStore AES-256 secret key.
+     * Recovers from invalidated/unrecoverable KeyStore entries by deleting the alias and regenerating once.
      */
-    private fun getOrCreateSecretKey(): SecretKey? {
+    private fun getOrCreateSecretKey(allowRegenerate: Boolean = true): SecretKey? {
+        primaryKeyProviderOverride?.let { overrideProvider ->
+            return try {
+                overrideProvider()
+            } catch (e: Exception) {
+                Log.w(TAG, "Primary key provider override threw ${e.javaClass.simpleName}; falling back.")
+                null
+            }
+        }
         return try {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
             keyStore.load(null)
 
             if (!keyStore.containsAlias(KEY_ALIAS)) {
-                val keyGenerator = KeyGenerator.getInstance(
-                    KeyProperties.KEY_ALGORITHM_AES,
-                    ANDROID_KEYSTORE
-                )
-                val spec = KeyGenParameterSpec.Builder(
-                    KEY_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-                )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build()
-                keyGenerator.init(spec)
-                keyGenerator.generateKey()
+                generateKeyStoreSecretKey()
             } else {
                 val entry = keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
-                entry?.secretKey
+                entry?.secretKey ?: run {
+                    if (allowRegenerate) {
+                        deleteCorruptedKeyAlias()
+                        generateKeyStoreSecretKey()
+                    } else {
+                        null
+                    }
+                }
+            }
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            Log.w(TAG, "KeyStore key permanently invalidated; deleting alias and attempting regeneration.")
+            deleteCorruptedKeyAlias()
+            if (allowRegenerate) {
+                try {
+                    generateKeyStoreSecretKey()
+                } catch (regenErr: Exception) {
+                    Log.w(TAG, "KeyStore regeneration failed (${regenErr.javaClass.simpleName}); using fallback.")
+                    null
+                }
+            } else {
+                null
+            }
+        } catch (e: UnrecoverableKeyException) {
+            Log.w(TAG, "KeyStore key unrecoverable; deleting alias and attempting regeneration.")
+            deleteCorruptedKeyAlias()
+            if (allowRegenerate) {
+                try {
+                    generateKeyStoreSecretKey()
+                } catch (regenErr: Exception) {
+                    Log.w(TAG, "KeyStore regeneration failed (${regenErr.javaClass.simpleName}); using fallback.")
+                    null
+                }
+            } else {
+                null
             }
         } catch (e: Exception) {
             Log.w(TAG, "AndroidKeyStore is unavailable (${e.javaClass.simpleName}); invoking CSPRNG software fallback.")
@@ -90,6 +181,9 @@ object SecureStorage {
      */
     private fun getFallbackSecretKey(context: Context): SecretKey {
         fallbackKeyCache?.let { return it }
+        if (Looper.getMainLooper()?.thread === Thread.currentThread()) {
+            Log.w(TAG, "Cold PBKDF2 fallback key derivation invoked on main thread; prefer warmUpFallbackKeyAsync() or Dispatchers.IO.")
+        }
         synchronized(this) {
             fallbackKeyCache?.let { return it }
 
@@ -119,9 +213,25 @@ object SecureStorage {
         }
     }
 
+    private fun encryptWithFallback(context: Context, trimmed: String): String? {
+        return try {
+            val fallbackKey = getFallbackSecretKey(context)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, fallbackKey)
+            val iv = cipher.iv
+            val cipherBytes = cipher.doFinal(trimmed.toByteArray(Charsets.UTF_8))
+            val ivString = Base64.encodeToString(iv, Base64.NO_WRAP)
+            val cipherString = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
+            "$FALLBACK_PREFIX$ivString$IV_SEPARATOR$cipherString"
+        } catch (e: Exception) {
+            Log.e(TAG, "Fallback AES-GCM encryption failed (${e.javaClass.simpleName}).")
+            null
+        }
+    }
+
     /**
      * Encrypts plain text using AES-256-GCM.
-     * Tries Android KeyStore first; if unavailable, uses CSPRNG PBKDF2 software AES-GCM encryption.
+     * Tries Android KeyStore first; if unavailable or invalidated, uses CSPRNG PBKDF2 software AES-GCM encryption.
      */
     private fun encrypt(context: Context, plainText: String): String? {
         if (plainText.isBlank()) return ""
@@ -138,25 +248,19 @@ object SecureStorage {
                 val ivString = Base64.encodeToString(iv, Base64.NO_WRAP)
                 val cipherString = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
                 return "$ivString$IV_SEPARATOR$cipherString"
+            } catch (e: KeyPermanentlyInvalidatedException) {
+                Log.w(TAG, "Primary KeyStore key invalidated during encrypt; deleting alias and falling back.")
+                deleteCorruptedKeyAlias()
+            } catch (e: UnrecoverableKeyException) {
+                Log.w(TAG, "Primary KeyStore key unrecoverable during encrypt; deleting alias and falling back.")
+                deleteCorruptedKeyAlias()
             } catch (e: Exception) {
                 Log.w(TAG, "Primary Keystore encryption failed (${e.javaClass.simpleName}); using fallback.")
             }
         }
 
         // 2. Fallback AES-GCM Encryption
-        return try {
-            val fallbackKey = getFallbackSecretKey(context)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, fallbackKey)
-            val iv = cipher.iv
-            val cipherBytes = cipher.doFinal(trimmed.toByteArray(Charsets.UTF_8))
-            val ivString = Base64.encodeToString(iv, Base64.NO_WRAP)
-            val cipherString = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
-            "$FALLBACK_PREFIX$ivString$IV_SEPARATOR$cipherString"
-        } catch (e: Exception) {
-            Log.e(TAG, "Fallback AES-GCM encryption failed (${e.javaClass.simpleName}).")
-            null
-        }
+        return encryptWithFallback(context, trimmed)
     }
 
     /**
@@ -187,7 +291,7 @@ object SecureStorage {
             }
         }
 
-        val primaryKey = getOrCreateSecretKey()
+        val primaryKey = getOrCreateSecretKey(allowRegenerate = false)
         if (primaryKey != null) {
             try {
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -213,7 +317,7 @@ object SecureStorage {
 
     /**
      * Stores a secret securely using Keystore AES-GCM or Fallback AES-GCM.
-     * Guaranteed atomic write via SharedPreferences commit().
+     * Guaranteed atomic write via SharedPreferences commit() with true fallback recovery on read-back mismatch.
      */
     fun saveSecret(context: Context, key: String, value: String): Boolean {
         val prefs = getPrefs(context)
@@ -229,11 +333,10 @@ object SecureStorage {
             // Read-back verification
             val readBack = getSecret(context, key)
             if (readBack != trimmed) {
-                Log.e(TAG, "Read-back verification mismatch for key $key; attempting fallback save.")
-                val fallbackEncrypted = encrypt(context, trimmed)
-                if (fallbackEncrypted != null) {
-                    return prefs.edit().putString(key, fallbackEncrypted).commit()
-                }
+                Log.e(TAG, "Read-back verification mismatch for key $key; writing directly with fallback AES-GCM key.")
+                val fallbackEncrypted = encryptWithFallback(context, trimmed) ?: return false
+                val fallbackCommitted = prefs.edit().putString(key, fallbackEncrypted).commit()
+                return fallbackCommitted && getSecret(context, key) == trimmed
             }
         }
         return committed

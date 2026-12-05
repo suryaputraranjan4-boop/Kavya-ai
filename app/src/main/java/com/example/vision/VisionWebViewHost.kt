@@ -36,6 +36,25 @@ import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 import java.io.File
 
+internal enum class WebViewUrlAction {
+    ALLOW_INTERNAL,
+    LAUNCH_EXTERNAL,
+    BLOCK
+}
+
+internal fun classifyWebViewUrl(uri: Uri?): WebViewUrlAction {
+    if (uri == null) return WebViewUrlAction.BLOCK
+    val scheme = uri.scheme?.lowercase().orEmpty()
+    val host = uri.host?.lowercase().orEmpty()
+    if (scheme == "https" && host == "appassets.androidplatform.net") {
+        return WebViewUrlAction.ALLOW_INTERNAL
+    }
+    if ((scheme == "http" || scheme == "https") && host.isNotBlank()) {
+        return WebViewUrlAction.LAUNCH_EXTERNAL
+    }
+    return WebViewUrlAction.BLOCK
+}
+
 class VisionWebViewController {
     internal var webView: WebView? = null
     internal var isPageLoaded: Boolean = false
@@ -118,7 +137,7 @@ fun VisionWebViewHost(
             .build()
     }
 
-    val bridge: VisionJsBridge = remember(context, controller) {
+    val bridge: VisionJsBridge = remember<VisionJsBridge>(context, controller) {
         VisionJsBridge(
             techDownloadManager = VisionTechnologyDownloadManager.getInstance(context),
             controller = controller,
@@ -182,7 +201,7 @@ fun VisionWebViewHost(
                         displayZoomControls = false
                         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     }
-                    addJavascriptInterface(bridge, "VisionJsBridge")
+                    attachVisionJsBridge(this, bridge)
                     webChromeClient = object : WebChromeClient() {
                         override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean = true
                     }
@@ -209,14 +228,19 @@ fun VisionWebViewHost(
                             request: WebResourceRequest
                         ): Boolean {
                             val uri = request.url
-                            if (uri.host == "appassets.androidplatform.net") return false
-                            // Isolate WebView URL loading: route external docs/repo links to system browser only
-                            runCatching {
-                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri.toString())).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                })
+                            return when (classifyWebViewUrl(uri)) {
+                                WebViewUrlAction.ALLOW_INTERNAL -> false
+                                WebViewUrlAction.LAUNCH_EXTERNAL -> {
+                                    // Route validated external http(s) links to the system browser only
+                                    runCatching {
+                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        })
+                                    }
+                                    true
+                                }
+                                WebViewUrlAction.BLOCK -> true
                             }
-                            return true
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
@@ -250,7 +274,7 @@ fun VisionWebViewHost(
     }
 }
 
-private class VisionJsBridge(
+internal class VisionJsBridge(
     private val techDownloadManager: VisionTechnologyDownloadManager,
     private val controller: VisionWebViewController,
     private val onEventProvider: () -> (VisionJsEvent) -> Unit
@@ -303,4 +327,9 @@ private class VisionJsBridge(
         }
     }
 }
+
+private fun attachVisionJsBridge(webView: WebView, bridge: VisionJsBridge) {
+    webView.addJavascriptInterface(bridge, "VisionJsBridge")
+}
+
 

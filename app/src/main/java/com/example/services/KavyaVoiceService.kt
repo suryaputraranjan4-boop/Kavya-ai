@@ -43,8 +43,12 @@ class KavyaVoiceService : Service() {
         const val ACTION_WAKE = "com.example.action.WAKE_MIC"
         const val ACTION_TOGGLE = "com.example.action.TOGGLE_MIC"
 
-        fun canStartMicrophoneForegroundService(context: Context): Boolean {
+        fun canStartMicrophoneForegroundService(
+            context: Context,
+            fromAssistantSession: Boolean = false
+        ): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+            if (fromAssistantSession || KavyaAssistantInteractionService.isAssistantSessionActive) return true
             val appProcessInfo = ActivityManager.RunningAppProcessInfo()
             ActivityManager.getMyMemoryState(appProcessInfo)
             val isForegroundProcess =
@@ -55,15 +59,15 @@ class KavyaVoiceService : Service() {
             return hasVisibleOverlay
         }
 
-        fun startService(context: Context) {
+        fun startService(context: Context, fromAssistantSession: Boolean = false) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 Log.w(TAG, "Refusing to start KavyaVoiceService: RECORD_AUDIO permission not granted.")
                 AppPreferences.setMicEnabled(context, false)
                 AppPreferences.setKavyaState(context, "OFF")
                 return
             }
-            if (!canStartMicrophoneForegroundService(context)) {
-                Log.w(TAG, "Refusing background microphone FGS start on Android 12+: app is not foreground and no overlay is active.")
+            if (!canStartMicrophoneForegroundService(context, fromAssistantSession)) {
+                Log.w(TAG, "Refusing background microphone FGS start on Android 12+: app is not foreground, no overlay is active, and no assistant session is active.")
                 AppPreferences.setMicEnabled(context, false)
                 AppPreferences.setKavyaState(context, "OFF")
                 return

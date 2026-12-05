@@ -4,22 +4,28 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 class KavyaAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "KavyaAccessibility"
+        private const val MIN_BROWSER_CONTENT_SCAN_INTERVAL_MS = 750L
+        @Volatile
         var instance: KavyaAccessibilityService? = null
             private set
         @Volatile
         var currentForegroundPackage: String = "com.example"
             private set
     }
+
+    private val lastBrowserContentScanAt = ConcurrentHashMap<String, Long>()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -50,6 +56,10 @@ class KavyaAccessibilityService : AccessibilityService() {
             isBrowserPackage(pkg) &&
             ScreenShareManager.isScreenSharingActive
         ) {
+            val nowMs = SystemClock.elapsedRealtime()
+            val prevMs = lastBrowserContentScanAt[pkg] ?: 0L
+            if (nowMs - prevMs < MIN_BROWSER_CONTENT_SCAN_INTERVAL_MS) return
+            lastBrowserContentScanAt[pkg] = nowMs
             val (browserUrl, _) = extractBrowserUrlAndTitle()
             if (browserUrl.isNotBlank()) {
                 ScreenShareManager.updateForegroundAppContext(pkg, browserUrl)

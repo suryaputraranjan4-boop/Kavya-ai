@@ -243,26 +243,23 @@ class UIHierarchyAnalyzer {
 
         search(activeRoot, 0)
 
-        return if (bestNode != null) {
-            val b = Rect()
-            bestNode!!.getBoundsInScreen(b)
-            val info = HierarchyNodeInfo(
-                text = bestNode!!.text?.toString(),
-                contentDescription = bestNode!!.contentDescription?.toString(),
-                resourceId = bestNode!!.viewIdResourceName?.substringAfterLast("/"),
-                className = bestNode!!.className?.toString()?.substringAfterLast("."),
-                bounds = b,
-                isClickable = bestNode!!.isClickable,
-                isEnabled = bestNode!!.isEnabled,
-                isScrollable = bestNode!!.isScrollable,
-                isSelected = bestNode!!.isSelected,
-                isFocused = bestNode!!.isFocused,
-                isEditable = bestNode!!.isEditable
-            )
-            Pair(info, bestNode)
-        } else {
-            Pair(null, null)
-        }
+        val node = bestNode ?: return Pair(null, null)
+        val b = Rect()
+        node.getBoundsInScreen(b)
+        val info = HierarchyNodeInfo(
+            text = node.text?.toString(),
+            contentDescription = node.contentDescription?.toString(),
+            resourceId = node.viewIdResourceName?.substringAfterLast("/"),
+            className = node.className?.toString()?.substringAfterLast("."),
+            bounds = b,
+            isClickable = node.isClickable,
+            isEnabled = node.isEnabled,
+            isScrollable = node.isScrollable,
+            isSelected = node.isSelected,
+            isFocused = node.isFocused,
+            isEditable = node.isEditable
+        )
+        return Pair(info, node)
     }
 
     /**

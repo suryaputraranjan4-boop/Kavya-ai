@@ -529,7 +529,8 @@ class ScreenCaptureService : Service(), ComponentCallbacks2 {
 
             try {
                 imageReader?.setOnImageAvailableListener(null, null)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to detach ImageReader listener during teardown", e)
             }
             imageReader?.close()
             imageReader = null

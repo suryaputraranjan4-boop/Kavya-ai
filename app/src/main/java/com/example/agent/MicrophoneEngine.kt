@@ -12,17 +12,26 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.ai.KavyaAI
 import com.example.utils.AppPreferences
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Microphone Engine for Kavya AI.
@@ -78,8 +87,40 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
         fun getExistingInstance(): MicrophoneEngine? = instance
     }
 
+    private class AudioRecordHandle(val record: AudioRecord) {
+        private val released = AtomicBoolean(false)
+
+        fun stopSafely() {
+            try {
+                if (record.state == AudioRecord.STATE_INITIALIZED &&
+                    record.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                ) {
+                    record.stop()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Error stopping AudioRecord", e)
+            }
+        }
+
+        fun releaseOnce() {
+            if (!released.compareAndSet(false, true)) return
+            stopSafely()
+            try {
+                record.release()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error releasing AudioRecord", e)
+            }
+        }
+    }
+
     private val engineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val mutex = Mutex()
+
+    // Single-consumer bounded channel serializes utterance transcription strictly in order
+    private val utteranceChannel = Channel<ByteArray>(
+        capacity = 4,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
 
     // State Flows
     private val _engineState = MutableStateFlow(State.IDLE)
@@ -94,6 +135,14 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
     private val _lastTranscript = MutableStateFlow("")
     val lastTranscript: StateFlow<String> = _lastTranscript.asStateFlow()
 
+    private val transcriptSequence = AtomicLong(0L)
+    private val _transcriptEvents = MutableSharedFlow<Pair<Long, String>>(
+        replay = 1,
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val transcriptEvents: SharedFlow<Pair<Long, String>> = _transcriptEvents.asSharedFlow()
+
     private val _lastVoiceError = MutableStateFlow<com.example.ai.VoiceInputErrorCategory?>(null)
     val lastVoiceError: StateFlow<com.example.ai.VoiceInputErrorCategory?> = _lastVoiceError.asStateFlow()
 
@@ -102,6 +151,9 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
 
     @Volatile
     private var sessionLanguageHint: String? = null
+
+    @Volatile
+    private var sessionPreferOffline: Boolean = false
 
     private val _assistantState = MutableStateFlow(WakeWordAssistantState.OFF)
     val assistantState: StateFlow<WakeWordAssistantState> = _assistantState.asStateFlow()
@@ -113,7 +165,9 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
     private val vad = VoiceActivityDetector(sampleRate = SAMPLE_RATE)
     private val pcmProcessor = PcmFrameProcessor(vad)
 
-    @Volatile private var audioRecord: AudioRecord? = null
+    @Volatile private var audioRecordHandle: AudioRecordHandle? = null
+    private val audioRecord: AudioRecord?
+        get() = audioRecordHandle?.record
     @Volatile private var acousticEchoCanceler: AcousticEchoCanceler? = null
     @Volatile private var noiseSuppressor: NoiseSuppressor? = null
     private val kavyaAI by lazy { KavyaAI(appContext) }
@@ -125,6 +179,7 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
     @Volatile private var isSilencedByOs = false
     @Volatile private var audioRecordingCallbackRegistered = false
     private var audioRecordingCallback: AudioManager.AudioRecordingCallback? = null
+    private var audioRecordingCallbackThread: HandlerThread? = null
 
     @Volatile private var lastAcceptedTranscript: String = ""
     @Volatile private var lastAcceptedTranscriptTimeMs: Long = 0L
@@ -188,6 +243,13 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
         pcmProcessor.onUtteranceCompleted = { pcmData ->
             handleCompletedUtterance(pcmData)
         }
+
+        // Dedicated single consumer serializes utterance STT so overlapping turns never race
+        engineScope.launch(Dispatchers.IO) {
+            for (pcmData in utteranceChannel) {
+                processUtteranceSequentially(pcmData)
+            }
+        }
     }
 
     fun setWakeWordActivationListener(listener: ((wakePhrase: String, inlineCommand: String?) -> Unit)?) {
@@ -219,6 +281,12 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
     fun setSessionLanguageHint(languageTag: String?) {
         sessionLanguageHint = languageTag?.trim()?.takeIf { it.isNotBlank() }
     }
+
+    fun setSessionPreferOffline(preferOffline: Boolean) {
+        sessionPreferOffline = preferOffline
+    }
+
+    fun currentTranscriptSequence(): Long = transcriptSequence.get()
 
     private fun reportVoiceError(category: com.example.ai.VoiceInputErrorCategory) {
         com.example.ai.AiErrorClassifier.recordVoiceError(category)
@@ -331,19 +399,19 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
                     return true
                 }
                 isRecordingActive = false
-                recordingJob?.cancel()
+                val staleJob = recordingJob
                 recordingJob = null
-                // Release a stale handle before attempting a fresh initialization.
+                val staleHandle = audioRecordHandle
+                audioRecordHandle = null
+                unregisterAudioRecordingCallback()
                 releaseAudioEffects()
-                audioRecord?.let { stale ->
-                    try {
-                        if (stale.recordingState == AudioRecord.RECORDSTATE_RECORDING) stale.stop()
-                        stale.release()
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Error releasing stale AudioRecord before restart", e)
-                    }
+                staleHandle?.stopSafely()
+                staleJob?.cancel()
+                if (staleJob == null || staleJob.isCompleted) {
+                    staleHandle?.releaseOnce()
+                } else {
+                    staleJob.invokeOnCompletion { staleHandle?.releaseOnce() }
                 }
-                audioRecord = null
             }
 
             _engineState.value = State.STARTING
@@ -368,11 +436,13 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
     }
 
     /**
-     * Stops continuous physical microphone capture safely without blocking caller threads.
+     * Stops continuous physical microphone capture safely without blocking caller threads
+     * or releasing AudioRecord while the capture loop is still inside read().
      */
     fun stopListening() {
         synchronized(stateLock) {
-            if (!isRecordingActive && audioRecord == null) {
+            if (!isRecordingActive && audioRecordHandle == null) {
+                unregisterAudioRecordingCallback()
                 isAssistantSpeaking = false
                 pcmProcessor.setAssistantSpeaking(false)
                 pcmProcessor.reset()
@@ -386,18 +456,22 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
             isRecordingActive = false
             val currentJob = recordingJob
             recordingJob = null
-            currentJob?.cancel()
 
-            val recordToRelease = audioRecord
-            audioRecord = null
+            val handleToRelease = audioRecordHandle
+            audioRecordHandle = null
+            unregisterAudioRecordingCallback()
             releaseAudioEffects()
 
             try {
-                recordToRelease?.let { record ->
-                    if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                        record.stop()
+                // Stop first to unblock any active AudioRecord.read(), then release strictly after loop exit
+                handleToRelease?.stopSafely()
+                currentJob?.cancel()
+                if (currentJob == null || currentJob.isCompleted) {
+                    handleToRelease?.releaseOnce()
+                } else {
+                    currentJob.invokeOnCompletion {
+                        handleToRelease?.releaseOnce()
                     }
-                    record.release()
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error stopping AudioRecord", e)
@@ -407,7 +481,7 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
                 _assistantState.value = WakeWordAssistantState.OFF
                 _isAssistantPopupVisible.value = false
                 _amplitude.value = 0.0f
-                Log.i(TAG, "Physical AudioRecord session stopped and released.")
+                Log.i(TAG, "Physical AudioRecord session stopped (release synchronized with capture exit).")
             }
         }
     }
@@ -435,16 +509,40 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
             }
             val bufferSize = maxOf(minBufSize * 2, 8192)
 
-            candidate = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                SAMPLE_RATE,
-                CHANNEL_CONFIG,
-                AUDIO_FORMAT,
-                bufferSize
-            )
+            // Prefer VOICE_COMMUNICATION so hardware AcousticEchoCanceler & NoiseSuppressor
+            // engage on Android OEM HALs during full-duplex TTS barge-in; fall back to VOICE_RECOGNITION.
+            var selectedSourceName = "VOICE_COMMUNICATION"
+            candidate = try {
+                AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    SAMPLE_RATE,
+                    CHANNEL_CONFIG,
+                    AUDIO_FORMAT,
+                    bufferSize
+                ).also { rec ->
+                    if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                        Log.w(TAG, "VOICE_COMMUNICATION AudioRecord failed init (state=${rec.state}); falling back to VOICE_RECOGNITION.")
+                        rec.release()
+                    }
+                }.takeIf { it.state == AudioRecord.STATE_INITIALIZED }
+            } catch (e: Exception) {
+                Log.w(TAG, "VOICE_COMMUNICATION AudioRecord threw ${e.javaClass.simpleName}; falling back to VOICE_RECOGNITION.")
+                null
+            }
+
+            if (candidate == null) {
+                selectedSourceName = "VOICE_RECOGNITION"
+                candidate = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    SAMPLE_RATE,
+                    CHANNEL_CONFIG,
+                    AUDIO_FORMAT,
+                    bufferSize
+                )
+            }
 
             if (candidate.state != AudioRecord.STATE_INITIALIZED) {
-                Log.e(TAG, "AudioRecord failed to initialize (state=${candidate.state})")
+                Log.e(TAG, "AudioRecord failed to initialize (source=$selectedSourceName, state=${candidate.state})")
                 reportVoiceError(com.example.ai.VoiceInputErrorCategory.AUDIO_INIT_FAILURE)
                 candidate.release()
                 false
@@ -469,17 +567,17 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
 
                 candidate.startRecording()
                 if (candidate.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                    Log.e(TAG, "AudioRecord failed to start recording")
+                    Log.e(TAG, "AudioRecord failed to start recording (source=$selectedSourceName)")
                     reportVoiceError(com.example.ai.VoiceInputErrorCategory.MIC_UNAVAILABLE)
                     releaseAudioEffects()
                     candidate.release()
                     false
                 } else {
-                    audioRecord = candidate
+                    audioRecordHandle = AudioRecordHandle(candidate)
                     isSilencedByOs = false
                     registerAudioRecordingCallbackIfNeeded()
                     _lastVoiceError.value = null
-                    Log.i(TAG, "Physical AudioRecord session successfully started (bufferSize=$bufferSize)")
+                    Log.i(TAG, "Physical AudioRecord session successfully started (source=$selectedSourceName, bufferSize=$bufferSize)")
                     true
                 }
             }
@@ -499,6 +597,8 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
         if (audioRecordingCallbackRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         try {
             val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val thread = HandlerThread("KavyaAudioRecordingCallback").apply { start() }
+            val handler = Handler(thread.looper)
             val cb = object : AudioManager.AudioRecordingCallback() {
                 override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
                     val activeSessionId = audioRecord?.audioSessionId ?: return
@@ -528,12 +628,36 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
                     }
                 }
             }
-            am.registerAudioRecordingCallback(cb, null)
+            am.registerAudioRecordingCallback(cb, handler)
+            audioRecordingCallbackThread = thread
             audioRecordingCallback = cb
             audioRecordingCallbackRegistered = true
         } catch (t: Throwable) {
             Log.w(TAG, "Could not register AudioRecordingCallback: ${t.message}")
+            unregisterAudioRecordingCallback()
         }
+    }
+
+    private fun unregisterAudioRecordingCallback() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val cb = audioRecordingCallback
+            if (cb != null) {
+                try {
+                    val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    am?.unregisterAudioRecordingCallback(cb)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Could not unregister AudioRecordingCallback: ${t.message}")
+                }
+            }
+        }
+        audioRecordingCallback = null
+        audioRecordingCallbackRegistered = false
+        try {
+            audioRecordingCallbackThread?.quitSafely()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not quit AudioRecordingCallback HandlerThread: ${t.message}")
+        }
+        audioRecordingCallbackThread = null
     }
 
     /**
@@ -574,73 +698,92 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
             val readBuffer = ByteArray(2048)
             var consecutiveReadErrors = 0
             var consecutiveAllZeroFrames = 0
+            var lastSeenHandle: AudioRecordHandle? = null
             Log.d(TAG, "Entering continuous PCM audio capture loop...")
 
-            while (isActive && isRecordingActive) {
-                val record = audioRecord
-                if (record == null || record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                    if (!isRecordingActive) break
-                    Log.w(TAG, "AudioRecord lost recording state. Attempting controlled recovery...")
-                    if (!recoverAudioRecord(record)) break
-                    consecutiveReadErrors = 0
-                    consecutiveAllZeroFrames = 0
-                    continue
-                }
-
-                try {
-                    val bytesRead = record.read(readBuffer, 0, readBuffer.size)
-                    if (!isRecordingActive) break
-
-                    if (bytesRead > 0) {
+            try {
+                while (isActive && isRecordingActive) {
+                    val handle = audioRecordHandle
+                    lastSeenHandle = handle
+                    val record = handle?.record
+                    if (record == null || record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                        if (!isRecordingActive) break
+                        Log.w(TAG, "AudioRecord lost recording state. Attempting controlled recovery...")
+                        if (!recoverAudioRecord(record)) break
                         consecutiveReadErrors = 0
-                        // Detect Android 11+ OS background mic silencing (all-zero PCM frames)
-                        var nonZeroFound = false
-                        var i = 0
-                        while (i < bytesRead) {
-                            if (readBuffer[i].toInt() != 0) {
-                                nonZeroFound = true
-                                break
-                            }
-                            i += 4
-                        }
-                        if (!nonZeroFound) {
-                            consecutiveAllZeroFrames++
-                            if (consecutiveAllZeroFrames == 45) { // ~2.8s of pure digital zero
-                                isSilencedByOs = true
-                                vad.reset()
-                                Log.w(TAG, "Detected sustained all-zero PCM frames (OS mic silencing/preemption).")
-                            }
-                        } else {
-                            if (isSilencedByOs) {
-                                isSilencedByOs = false
-                                vad.reset()
-                            }
-                            consecutiveAllZeroFrames = 0
-                        }
-
-                        if (!isMuted && nonZeroFound) {
-                            pcmProcessor.processRawFrame(readBuffer, bytesRead)
-                        }
-                    } else if (bytesRead == 0) {
-                        delay(15)
-                    } else {
-                        consecutiveReadErrors++
-                        Log.e(TAG, "AudioRecord read error code: $bytesRead ($consecutiveReadErrors consecutive)")
-                        if (consecutiveReadErrors >= MAX_CONSECUTIVE_READ_ERRORS) {
-                            if (!recoverAudioRecord(record)) break
-                            consecutiveReadErrors = 0
-                            consecutiveAllZeroFrames = 0
-                        } else {
-                            delay(100)
-                        }
+                        consecutiveAllZeroFrames = 0
+                        continue
                     }
-                } catch (e: Exception) {
-                    if (!isRecordingActive) break
-                    Log.w(TAG, "Safe unblock during AudioRecord read: ${e.message}")
-                    delay(50)
+
+                    try {
+                        val bytesRead = record.read(readBuffer, 0, readBuffer.size)
+                        if (!isRecordingActive) break
+
+                        if (bytesRead > 0) {
+                            consecutiveReadErrors = 0
+                            // Inspect full 16-bit PCM samples (2 bytes/sample) to detect sustained OS silencing
+                            var nonZeroFound = false
+                            var i = 0
+                            while (i + 1 < bytesRead) {
+                                if (readBuffer[i].toInt() != 0 || readBuffer[i + 1].toInt() != 0) {
+                                    nonZeroFound = true
+                                    break
+                                }
+                                i += 2
+                            }
+                            if (!nonZeroFound) {
+                                consecutiveAllZeroFrames++
+                                if (consecutiveAllZeroFrames == 45) { // ~2.8s of pure digital zero
+                                    isSilencedByOs = true
+                                    vad.reset()
+                                    Log.w(TAG, "Detected sustained all-zero PCM frames (OS mic silencing/preemption).")
+                                }
+                            } else {
+                                if (isSilencedByOs) {
+                                    isSilencedByOs = false
+                                    vad.reset()
+                                }
+                                consecutiveAllZeroFrames = 0
+                            }
+
+                            // Forward transient quiet/zero frames so VAD silence-end timers never stall;
+                            // only suppress forwarding once sustained OS mic silencing is confirmed.
+                            if (!isMuted && !isSilencedByOs) {
+                                pcmProcessor.processRawFrame(readBuffer, bytesRead)
+                            }
+                        } else if (bytesRead == 0) {
+                            delay(15)
+                        } else {
+                            consecutiveReadErrors++
+                            Log.e(TAG, "AudioRecord read error code: $bytesRead ($consecutiveReadErrors consecutive)")
+                            if (consecutiveReadErrors >= MAX_CONSECUTIVE_READ_ERRORS) {
+                                if (!recoverAudioRecord(record)) break
+                                consecutiveReadErrors = 0
+                                consecutiveAllZeroFrames = 0
+                            } else {
+                                delay(100)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if (!isRecordingActive) break
+                        Log.w(TAG, "Safe unblock during AudioRecord read: ${e.message}")
+                        delay(50)
+                    }
                 }
+            } finally {
+                // Release AudioRecord strictly after the capture loop exits (never concurrently with read())
+                if (!isRecordingActive) {
+                    val handleToRelease = synchronized(stateLock) {
+                        val active = audioRecordHandle
+                        if (active === lastSeenHandle) {
+                            audioRecordHandle = null
+                        }
+                        lastSeenHandle
+                    }
+                    handleToRelease?.releaseOnce()
+                }
+                Log.d(TAG, "Exited PCM audio capture loop.")
             }
-            Log.d(TAG, "Exited PCM audio capture loop.")
         }
     }
 
@@ -650,6 +793,7 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
      */
     private suspend fun recoverAudioRecord(failedRecord: AudioRecord?): Boolean {
         return withContext(Dispatchers.Default) {
+            val callerJob = coroutineContext[Job]
             synchronized(stateLock) {
                 if (!isRecordingActive) return@synchronized false
 
@@ -661,16 +805,20 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
                         current.recordingState == AudioRecord.RECORDSTATE_RECORDING
                 }
 
-                val oldRecord = audioRecord
-                audioRecord = null
+                val oldHandle = audioRecordHandle
+                audioRecordHandle = null
                 releaseAudioEffects()
-                try {
-                    oldRecord?.let { record ->
-                        if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop()
-                        record.release()
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error releasing failed AudioRecord before recovery", e)
+
+                val activeLoopJob = recordingJob
+                val isLoopActiveOnOtherJob = activeLoopJob != null &&
+                    activeLoopJob.isActive &&
+                    activeLoopJob !== callerJob
+                oldHandle?.stopSafely()
+                if (isLoopActiveOnOtherJob) {
+                    activeLoopJob.cancel()
+                    activeLoopJob.invokeOnCompletion { oldHandle?.releaseOnce() }
+                } else {
+                    oldHandle?.releaseOnce()
                 }
 
                 Log.w(TAG, "Reinitializing AudioRecord after persistent capture failure...")
@@ -703,44 +851,47 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
     }
 
     private fun handleCompletedUtterance(pcmData: ByteArray) {
-        engineScope.launch(Dispatchers.IO) {
-            val acousticConfidence = vad.computeUtteranceConfidence(pcmData)
-            if (acousticConfidence < 0.20f) {
-                Log.d(TAG, "Discarded silent/ambient utterance before STT (acousticConfidence=${"%.2f".format(acousticConfidence)})")
-                if (isRecordingActive && !isAssistantSpeaking) {
-                    _engineState.value = if (isSleeping) State.SLEEPING else State.LISTENING
-                }
-                return@launch
-            }
+        utteranceChannel.trySend(pcmData)
+    }
 
-            if (_engineState.value == State.SPEECH_DETECTED || _engineState.value == State.LISTENING) {
-                _engineState.value = State.PROCESSING
-                _assistantState.value = WakeWordAssistantState.PROCESSING
+    private suspend fun processUtteranceSequentially(pcmData: ByteArray) {
+        val acousticConfidence = vad.computeUtteranceConfidence(pcmData)
+        if (acousticConfidence < 0.20f) {
+            Log.d(TAG, "Discarded silent/ambient utterance before STT (acousticConfidence=${"%.2f".format(acousticConfidence)})")
+            if (isRecordingActive && !isAssistantSpeaking) {
+                _engineState.value = if (isSleeping) State.SLEEPING else State.LISTENING
             }
+            return
+        }
 
-            try {
-                Log.d(TAG, "Transcribing captured utterance (${pcmData.size} bytes, conf=${"%.2f".format(acousticConfidence)})...")
-                val transcript = kavyaAI.transcribeAudio(
-                    pcmData = pcmData,
-                    sampleRate = SAMPLE_RATE,
-                    languageHint = sessionLanguageHint
-                )
-                _lastAsrDiagnosticMessage.value = kavyaAI.lastTranscriptionStatusMessage
-                processRecognizedTranscript(transcript, confidence = acousticConfidence)
-            } catch (e: Exception) {
-                _assistantState.value = WakeWordAssistantState.ERROR_RECOVERY
-                _lastAsrDiagnosticMessage.value = e.localizedMessage ?: "Speech recognition error"
-                reportVoiceError(com.example.ai.VoiceInputErrorCategory.TRANSCRIPTION_SERVICE_ERROR)
-                Log.e(TAG, "Error processing utterance transcript", e)
-            } finally {
-                if (isRecordingActive && !isAssistantSpeaking) {
-                    _engineState.value = if (isSleeping) State.SLEEPING else State.LISTENING
-                    if (_assistantState.value != WakeWordAssistantState.ASSISTANT_ACTIVATED) {
-                        _assistantState.value = if (isSleeping) {
-                            WakeWordAssistantState.SLEEPING_WAKE_WORD_LISTENING
-                        } else {
-                            WakeWordAssistantState.COMMAND_LISTENING
-                        }
+        if (_engineState.value == State.SPEECH_DETECTED || _engineState.value == State.LISTENING) {
+            _engineState.value = State.PROCESSING
+            _assistantState.value = WakeWordAssistantState.PROCESSING
+        }
+
+        try {
+            Log.d(TAG, "Transcribing captured utterance (${pcmData.size} bytes, conf=${"%.2f".format(acousticConfidence)}, preferOffline=$sessionPreferOffline)...")
+            val transcript = kavyaAI.transcribeAudio(
+                pcmData = pcmData,
+                sampleRate = SAMPLE_RATE,
+                languageHint = sessionLanguageHint,
+                preferOffline = sessionPreferOffline
+            )
+            _lastAsrDiagnosticMessage.value = kavyaAI.lastTranscriptionStatusMessage
+            processRecognizedTranscript(transcript, confidence = acousticConfidence)
+        } catch (e: Exception) {
+            _assistantState.value = WakeWordAssistantState.ERROR_RECOVERY
+            _lastAsrDiagnosticMessage.value = e.localizedMessage ?: "Speech recognition error"
+            reportVoiceError(com.example.ai.VoiceInputErrorCategory.TRANSCRIPTION_SERVICE_ERROR)
+            Log.e(TAG, "Error processing utterance transcript", e)
+        } finally {
+            if (isRecordingActive && !isAssistantSpeaking) {
+                _engineState.value = if (isSleeping) State.SLEEPING else State.LISTENING
+                if (_assistantState.value != WakeWordAssistantState.ASSISTANT_ACTIVATED) {
+                    _assistantState.value = if (isSleeping) {
+                        WakeWordAssistantState.SLEEPING_WAKE_WORD_LISTENING
+                    } else {
+                        WakeWordAssistantState.COMMAND_LISTENING
                     }
                 }
             }
@@ -779,6 +930,8 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
         _lastVoiceError.value = null
         Log.i(TAG, "Recognized utterance transcript: \"$cleanText\"")
         _lastTranscript.value = cleanText
+        val seq = transcriptSequence.incrementAndGet()
+        _transcriptEvents.tryEmit(seq to cleanText)
 
         val lowerText = cleanText.lowercase(Locale.ROOT)
         val matchedWake = wakeWords.firstOrNull { lowerText.contains(it) }

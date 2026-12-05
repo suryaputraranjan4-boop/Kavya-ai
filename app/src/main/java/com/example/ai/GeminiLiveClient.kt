@@ -7,6 +7,7 @@ import com.example.agent.MicrophoneEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +16,7 @@ import okhttp3.*
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Real Gemini Live WebSocket Client for streaming audio to Gemini Live API.
@@ -33,7 +35,7 @@ class GeminiLiveClient(
     companion object {
         private const val TAG = "GeminiLiveClient"
         private const val SUBSCRIBER_ID = "gemini_live_subscriber"
-        private const val BASE_WS_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent"
+        private const val BASE_WS_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -69,8 +71,10 @@ class GeminiLiveClient(
             return
         }
 
-        val resolvedModelId = if (model.contains("gemini-3.5", ignoreCase = true)) {
-            "gemini-2.0-flash-exp"
+        val resolvedModelId = if (model.contains("gemini-3.5", ignoreCase = true) ||
+            model.equals("gemini-2.0-flash-exp", ignoreCase = true)
+        ) {
+            GeminiModelRegistry.LIVE_NATIVE_AUDIO_MODEL
         } else {
             model
         }
@@ -106,14 +110,13 @@ class GeminiLiveClient(
                 Log.i(TAG, "Gemini Live WebSocket connection established. Sending setup payload...")
                 _connectionState.value = true
 
-                // Send setup frame
+                // Send setup frame (Live API requires single AUDIO modality; enable outputAudioTranscription for captions)
                 val setupJson = JSONObject().apply {
                     put("setup", JSONObject().apply {
                         put("model", targetModel)
                         put("generationConfig", JSONObject().apply {
                             put("responseModalities", org.json.JSONArray().apply {
                                 put("AUDIO")
-                                put("TEXT")
                             })
                             put("speechConfig", JSONObject().apply {
                                 put("voiceConfig", JSONObject().apply {
@@ -123,6 +126,7 @@ class GeminiLiveClient(
                                 })
                             })
                         })
+                        put("outputAudioTranscription", JSONObject())
                     })
                 }
 
@@ -159,6 +163,19 @@ class GeminiLiveClient(
         cleanup()
     }
 
+    /**
+     * Releases all live session resources and cancels the internal coroutine scope.
+     * Call from ViewModel.onCleared() or component teardown to prevent coroutine leaks.
+     */
+    fun release() {
+        cleanup()
+        scope.cancel()
+    }
+
+    fun destroy() {
+        release()
+    }
+
     private fun cleanup() {
         if (!isConnected.getAndSet(false)) return
         _connectionState.value = false
@@ -176,7 +193,9 @@ class GeminiLiveClient(
         OfflinePrivacyGuard.unregisterWebSocket(closingWs)
         try {
             closingWs?.close(1000, "Client disconnect requested")
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed closing Gemini Live WebSocket: ${e.message}")
+        }
         webSocket = null
         okHttpClient = null
     }
@@ -187,13 +206,15 @@ class GeminiLiveClient(
             while (isConnected.get()) {
                 kotlinx.coroutines.delay(2000L)
                 val now = System.currentTimeMillis()
-                if (now - lastScreenFrameSentAt >= 1800L &&
+                val prev = lastScreenFrameSentAt.get()
+                if (now - prev >= 1800L &&
                     com.example.services.ScreenShareManager.state.value is com.example.services.ScreenShareManager.ScreenShareState.Active
                 ) {
                     val jpegBytes = com.example.visual.VisionPipeline.getCompressedJpegFrame()
                     val currentWs = webSocket
-                    if (jpegBytes != null && jpegBytes.isNotEmpty() && currentWs != null) {
-                        lastScreenFrameSentAt = now
+                    if (jpegBytes != null && jpegBytes.isNotEmpty() && currentWs != null &&
+                        lastScreenFrameSentAt.compareAndSet(prev, now)
+                    ) {
                         val base64Jpeg = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
                         val frameJson = JSONObject().apply {
                             put("realtimeInput", JSONObject().apply {
@@ -212,7 +233,7 @@ class GeminiLiveClient(
         }
     }
 
-    @Volatile private var lastScreenFrameSentAt = 0L
+    private val lastScreenFrameSentAt = AtomicLong(0L)
 
     private fun sendAudioFrame(pcmData: ByteArray) {
         if (!isConnected.get() || pcmData.isEmpty()) return
@@ -231,12 +252,14 @@ class GeminiLiveClient(
                 })
                 // Attach live screen JPEG frame when ScreenShareManager is active and frame is fresh
                 val now = System.currentTimeMillis()
-                if (now - lastScreenFrameSentAt >= 1500L &&
+                val prev = lastScreenFrameSentAt.get()
+                if (now - prev >= 1500L &&
                     com.example.services.ScreenShareManager.state.value is com.example.services.ScreenShareManager.ScreenShareState.Active
                 ) {
                     val jpegBytes = com.example.visual.VisionPipeline.getCompressedJpegFrame()
-                    if (jpegBytes != null && jpegBytes.isNotEmpty()) {
-                        lastScreenFrameSentAt = now
+                    if (jpegBytes != null && jpegBytes.isNotEmpty() &&
+                        lastScreenFrameSentAt.compareAndSet(prev, now)
+                    ) {
                         val base64Jpeg = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
                         put(JSONObject().apply {
                             put("mimeType", "image/jpeg")
@@ -260,9 +283,13 @@ class GeminiLiveClient(
         try {
             val root = JSONObject(jsonText)
 
-            // Server Content (Audio / Text response)
+            // Server Content (Audio / Transcription response)
             if (root.has("serverContent")) {
                 val serverContent = root.getJSONObject("serverContent")
+                val transcriptionText = serverContent.optJSONObject("outputTranscription")?.optString("text", "")
+                if (!transcriptionText.isNullOrBlank()) {
+                    _lastServerText.value = transcriptionText
+                }
                 if (serverContent.has("modelTurn")) {
                     val modelTurn = serverContent.getJSONObject("modelTurn")
                     if (modelTurn.has("parts")) {

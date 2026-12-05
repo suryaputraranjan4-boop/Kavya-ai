@@ -145,6 +145,16 @@
                 android:value="Floating voice assistant overlay and accessibility-assisted visual screen guidance displayed over other apps on explicit user request." />
         </service>
 
+        <service
+            android:name="com.example.scheduler.ScheduledTaskExecutionService"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Executes user-scheduled Kavya automation and monitoring workflows triggered by AlarmManager without blocking BroadcastReceiver execution." />
+        </service>
+
         <receiver
             android:name="com.example.scheduler.AlarmReceiver"
             android:exported="false">

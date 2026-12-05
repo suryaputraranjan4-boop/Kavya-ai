@@ -17,6 +17,7 @@ object GeminiModelRegistry {
 
     // Live bidirectional streaming model
     const val LIVE_STREAM_MODEL = DEFAULT_AGENT_MODEL
+    const val LIVE_NATIVE_AUDIO_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
 
     // Native Audio / Text-to-Speech (TTS)
     const val PRIMARY_TTS_MODEL = DEFAULT_AGENT_MODEL

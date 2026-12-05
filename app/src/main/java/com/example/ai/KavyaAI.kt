@@ -1366,7 +1366,8 @@ class KavyaAI(private val context: android.content.Context? = null) {
     suspend fun transcribeAudio(
         pcmData: ByteArray,
         sampleRate: Int = 16000,
-        languageHint: String? = null
+        languageHint: String? = null,
+        preferOffline: Boolean = false
     ): String = withContext(Dispatchers.IO) {
         if (pcmData.size < sampleRate / 2) { // < 250ms of 16-bit mono PCM
             lastTranscriptionStatusMessage = "Audio clip too short for speech recognition."
@@ -1389,14 +1390,14 @@ class KavyaAI(private val context: android.content.Context? = null) {
             return@withContext ""
         }
 
-        if (isStrictOfflineMode()) {
+        if (isStrictOfflineMode() || preferOffline) {
             val ctx = context
             if (ctx == null) {
                 lastTranscriptionStatusMessage = "Offline speech recognition requires an application context."
                 AiErrorClassifier.recordVoiceError(VoiceInputErrorCategory.RECOGNITION_SERVICE_UNAVAILABLE)
                 return@withContext ""
             }
-            Log.i(TAG, "Strict Offline Mode active: routing audio transcription strictly to local Whisper ONNX ASR.")
+            Log.i(TAG, "Offline STT routing active (strict=${isStrictOfflineMode()}, preferOffline=$preferOffline): routing strictly to local Whisper ONNX ASR.")
             val offlineAsr = com.example.ai.asr.OfflineSpeechRecognizer.getInstance(ctx)
             return@withContext when (val localRes = offlineAsr.transcribePcm(pcmData, sampleRate, languageHint)) {
                 is com.example.ai.asr.OfflineAsrResult.Success -> {

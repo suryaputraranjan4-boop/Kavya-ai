@@ -5,7 +5,33 @@
   V.registerRenderer('mermaid_js', {
     _state: null,
     async mount(stage, payload) {
-      await V.loadScriptOnce('/assets/vision/vendor/mermaid.bundle.mjs');
+      let loaded = false;
+      const candidateUrls = [
+        '/vision_packages/mermaid_js/mermaid.bundle.mjs',
+        '/vision_packages/vision/vendor/mermaid.bundle.mjs'
+      ];
+      for (const candidateUrl of candidateUrls) {
+        try {
+          await V.loadScriptOnce(candidateUrl);
+          if (window.mermaid) {
+            loaded = true;
+            break;
+          }
+        } catch (_) {
+          // Try next installed package path
+        }
+      }
+      if (!loaded || !window.mermaid) {
+        const notice = document.createElement('div');
+        notice.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;';
+        notice.innerHTML =
+          '<div style="max-width:420px;background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:16px;padding:20px;font-family:system-ui,sans-serif;text-align:center;">' +
+          '<h3 style="margin:0 0 8px 0;font-size:16px;font-weight:600;">Mermaid Package Not Downloaded</h3>' +
+          '<p style="margin:0;font-size:13px;line-height:1.5;color:#cbd5e1;">Download Mermaid first in Vision Packages to render Mermaid diagrams offline.</p>' +
+          '</div>';
+        stage.appendChild(notice);
+        throw new Error('Mermaid package is not downloaded. Download Mermaid first in Vision Packages.');
+      }
       V.emitReady('mermaid_js', 'Mermaid 12.3.0');
       const mermaid = window.mermaid;
       let theme = payload.theme === 'light' ? 'default' : 'dark';

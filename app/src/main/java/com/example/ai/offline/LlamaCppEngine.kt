@@ -64,6 +64,13 @@ class LlamaCppEngine private constructor() {
 
         fun isNativeAvailable(): Boolean = isNativeLoaded
 
+        /**
+         * Safely decodes raw UTF-8 bytes from JNI (including Hindi/Indic scripts and 4-byte emoji)
+         * without relying on JNI Modified UTF-8 `NewStringUTF`.
+         */
+        fun decodeUtf8Bytes(bytes: ByteArray?): String =
+            if (bytes == null || bytes.isEmpty()) "" else String(bytes, Charsets.UTF_8)
+
         init {
             try {
                 System.loadLibrary("kavya_llama")
@@ -438,7 +445,7 @@ class LlamaCppEngine private constructor() {
                         IllegalStateException("GGUF runtime is not loaded.")
                     )
                 }
-                val text = nativeGenerate(nativeHandle, prompt, maxTokens)
+                val text = decodeUtf8Bytes(nativeGenerate(nativeHandle, prompt, maxTokens))
                 if (text.isBlank()) {
                     Result.failure(IllegalStateException("GGUF inference returned no text."))
                 } else {
@@ -458,13 +465,15 @@ class LlamaCppEngine private constructor() {
                     IllegalStateException("Multimodal GGUF + mmproj runtime is not loaded.")
                 )
             }
-            val text = nativeGenerateMultimodal(
-                nativeHandle,
-                frame.rgbBytes,
-                frame.processedWidth,
-                frame.processedHeight,
-                prompt,
-                maxTokens
+            val text = decodeUtf8Bytes(
+                nativeGenerateMultimodal(
+                    nativeHandle,
+                    frame.rgbBytes,
+                    frame.processedWidth,
+                    frame.processedHeight,
+                    prompt,
+                    maxTokens
+                )
             )
             if (text.isBlank()) {
                 Result.failure(IllegalStateException("Multimodal GGUF inference returned empty output."))
@@ -510,7 +519,7 @@ class LlamaCppEngine private constructor() {
         contextSize: Int,
         threads: Int
     ): Long
-    private external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int): String
+    private external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int): ByteArray
     private external fun nativeGenerateMultimodal(
         handle: Long,
         rgbBytes: ByteArray,
@@ -518,6 +527,6 @@ class LlamaCppEngine private constructor() {
         height: Int,
         prompt: String,
         maxTokens: Int
-    ): String
+    ): ByteArray
     private external fun nativeFree(handle: Long)
 }

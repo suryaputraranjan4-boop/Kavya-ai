@@ -222,30 +222,48 @@ class FileAgent(private val context: Context) {
         }.onFailure { Log.e(TAG, "Unable to create content URI for shared file.") }.getOrNull()
     }
 
-    private fun resolveLocalFile(value: String): File? {
+    internal fun resolveLocalFile(value: String): File? {
         val raw = runCatching {
             val uri = Uri.parse(value)
             if (uri.scheme.equals("file", ignoreCase = true)) uri.path else value
-        }.getOrNull() ?: return null
+        }.getOrNull()?.trim() ?: return null
+        if (raw.isBlank() || raw.contains('\u0000')) return null
+        val normalizedSegments = raw.replace('\\', '/').split('/')
+        if (normalizedSegments.any { it == ".." }) return null
+
         val requested = File(raw)
-        val roots = listOfNotNull(
-            context.filesDir,
-            context.cacheDir,
-            context.getExternalFilesDir(null),
-            downloadsDirectory()
-        ).map { runCatching { it.canonicalFile }.getOrNull() }.filterNotNull()
+        val allowedRoots = listOfNotNull(
+            downloadsDirectory(),
+            File(context.filesDir, "Downloads"),
+            File(context.filesDir, "visualizations"),
+            File(context.filesDir, "shared_media"),
+            File(context.cacheDir, "shared"),
+            context.getExternalFilesDir(null)
+        ).mapNotNull { runCatching { it.canonicalFile }.getOrNull() }.distinct()
+
+        val dataRoot = context.filesDir.parentFile
+        val forbiddenRoots = listOfNotNull(
+            dataRoot?.let { File(it, "shared_prefs") },
+            dataRoot?.let { File(it, "databases") },
+            dataRoot?.let { File(it, "no_backup") },
+            dataRoot?.let { File(it, "code_cache") }
+        ).mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
 
         val candidates = if (requested.isAbsolute) {
             listOf(requested)
         } else {
-            roots.map { File(it, raw) }
+            allowedRoots.map { File(it, raw) }
         }
         return candidates.firstNotNullOfOrNull { candidate ->
             val canonical = runCatching { candidate.canonicalFile }.getOrNull() ?: return@firstNotNullOfOrNull null
-            val allowed = roots.any { root ->
-                canonical == root || canonical.path.startsWith(root.path + File.separator)
+            val isForbidden = forbiddenRoots.any { forbidden ->
+                canonical == forbidden || canonical.path.startsWith(forbidden.path + File.separator)
             }
-            canonical.takeIf { allowed && it.isFile && it.canRead() }
+            if (isForbidden) return@firstNotNullOfOrNull null
+            val isAllowed = allowedRoots.any { root ->
+                canonical.path.startsWith(root.path + File.separator)
+            }
+            canonical.takeIf { isAllowed && it.isFile && it.canRead() }
         }
     }
 

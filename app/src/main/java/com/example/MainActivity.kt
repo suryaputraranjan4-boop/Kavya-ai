@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    com.example.security.SecureStorage.warmUpFallbackKeyAsync(this)
     com.example.orchestrator.AiAuthorityGateway.invalidateAllOnStartup()
     enableEdgeToEdge()
     pendingDeepLinkRoute.value = intent?.getStringExtra(EXTRA_OPEN_ROUTE)

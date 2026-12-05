@@ -34,6 +34,14 @@ class KavyaAssistantInteractionService : VoiceInteractionService() {
     companion object {
         private const val TAG = "KavyaAssistService"
 
+        @Volatile
+        var isAssistantSessionActive: Boolean = false
+            private set
+
+        internal fun setAssistantSessionActive(active: Boolean) {
+            isAssistantSessionActive = active
+        }
+
         fun isDefaultDigitalAssistant(context: Context): Boolean {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val rm = runCatching { context.getSystemService(RoleManager::class.java) }.getOrNull()
@@ -84,10 +92,11 @@ class KavyaVoiceInteractionSession(context: Context) : VoiceInteractionSession(c
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        KavyaAssistantInteractionService.setAssistantSessionActive(true)
         // Wake Kavya and trigger the Google Assistant-style activation popup
         KavyaMicrophoneEngine.init(context.applicationContext)
         MicrophoneEngine.getInstance(context.applicationContext).activateAssistantPopup()
-        KavyaVoiceService.startService(context.applicationContext)
+        KavyaVoiceService.startService(context.applicationContext, fromAssistantSession = true)
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_ASSIST
@@ -95,5 +104,15 @@ class KavyaVoiceInteractionSession(context: Context) : VoiceInteractionSession(c
         }
         runCatching { context.startActivity(launchIntent) }
         hide()
+    }
+
+    override fun onHide() {
+        KavyaAssistantInteractionService.setAssistantSessionActive(false)
+        super.onHide()
+    }
+
+    override fun onDestroy() {
+        KavyaAssistantInteractionService.setAssistantSessionActive(false)
+        super.onDestroy()
     }
 }

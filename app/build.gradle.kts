@@ -122,7 +122,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
-  implementation("androidx.lifecycle:lifecycle-viewmodel-savedstate:2.8.4") // Needed for Compose in Service
+  implementation(libs.androidx.lifecycle.viewmodel.savedstate) // Needed for Compose in Service
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.webkit)
   implementation(libs.androidx.room.ktx)
@@ -132,7 +132,7 @@ dependencies {
   implementation("androidx.media3:media3-ui:1.5.1")
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
+  // implementation(libs.logging.interceptor)
   implementation(libs.okhttp)
   implementation(libs.retrofit)
   implementation(libs.retrofit.converter.serialization)

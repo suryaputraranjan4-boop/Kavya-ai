@@ -186,18 +186,7 @@ class JarvisOverlayService : Service() {
             return START_NOT_STICKY
         }
 
-        try {
-            startOverlayForegroundNotification()
-        } catch (e: Exception) {
-            val message = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
-                "Android blocked starting the floating overlay from the background. Open Kavya first and re-enable the orb."
-            } else {
-                "Could not start overlay foreground notification: ${e.localizedMessage ?: e.javaClass.simpleName}"
-            }
-            Log.e(TAG, message, e)
-            AppPreferences.setFloatingOrbEnabled(this, false)
-            JarvisOverlayController.reportOverlayError(message = message)
-            stopSelf()
+        if (!startOverlayForegroundNotification()) {
             return START_NOT_STICKY
         }
 
@@ -841,7 +830,7 @@ class JarvisOverlayService : Service() {
         super.onDestroy()
     }
 
-    private fun startOverlayForegroundNotification() {
+    private fun startOverlayForegroundNotification(): Boolean {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -902,14 +891,37 @@ class JarvisOverlayService : Service() {
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop JARVIS", stopIntent)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (e: SecurityException) {
+            val message = "Missing permission to start overlay foreground service: ${e.localizedMessage ?: e.javaClass.simpleName}"
+            Log.e(TAG, message, e)
+            AppPreferences.setFloatingOrbEnabled(this, false)
+            JarvisOverlayController.reportOverlayAttached(false)
+            JarvisOverlayController.reportOverlayError(message = message)
+            stopSelf()
+            false
+        } catch (e: IllegalStateException) {
+            val message = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                "Android blocked starting the floating overlay from the background. Open Kavya first and re-enable the orb."
+            } else {
+                "Could not start overlay foreground notification: ${e.localizedMessage ?: e.javaClass.simpleName}"
+            }
+            Log.e(TAG, message, e)
+            AppPreferences.setFloatingOrbEnabled(this, false)
+            JarvisOverlayController.reportOverlayAttached(false)
+            JarvisOverlayController.reportOverlayError(message = message)
+            stopSelf()
+            false
         }
     }
 }

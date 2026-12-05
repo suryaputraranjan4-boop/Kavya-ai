@@ -43,6 +43,13 @@ class UnifiedAgentEcosystemTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        com.example.kucp.security.SsrfPolicyValidator.dnsResolverOverride = { host ->
+            if (host.endsWith(".example.com") || host == "example.com" || host.endsWith(".example")) {
+                arrayOf(java.net.InetAddress.getByAddress(host, byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+            } else {
+                java.net.InetAddress.getAllByName(host)
+            }
+        }
         OfflinePrivacyGuard.bindApplicationContext(context)
         AppPreferences.setOfflineFallbackEnabled(context, false)
         AppPreferences.setAiProvider(context, "GEMINI")
@@ -73,6 +80,7 @@ class UnifiedAgentEcosystemTest {
 
     @After
     fun tearDown() {
+        com.example.kucp.security.SsrfPolicyValidator.dnsResolverOverride = null
         AppPreferences.setOfflineFallbackEnabled(context, false)
         AppPreferences.setAiProvider(context, "GEMINI")
     }
