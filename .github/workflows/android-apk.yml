@@ -32,8 +32,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install Android SDK, NDK and CMake
         run: |
+          yes | sdkmanager --licenses
           sdkmanager --install \
             "platforms;android-36" \
             "platforms;android-36.1" \
