@@ -27,8 +27,9 @@ class VoiceActivityDetector(
 ) {
     companion object {
         private const val TAG = "KavyaVAD"
-        private const val MIN_NOISE_FLOOR = 50.0f
-        private const val MAX_NOISE_FLOOR = 800.0f
+        private const val MIN_NOISE_FLOOR = 40.0f
+        // A loud room must not raise the adaptive gate beyond normal speaking volume.
+        private const val MAX_NOISE_FLOOR = 250.0f
         private const val MAX_UTTERANCE_DURATION_MS = 20000L // 20s hard cap
         private const val MIN_VOICED_FRAMES_FOR_UTTERANCE = 3
     }
@@ -159,8 +160,8 @@ class VoiceActivityDetector(
         val meanSpeechRms = speechRmsSum / speechLikeFrames
         val snr = meanSpeechRms / effectiveFloor
         val voicedRatio = speechLikeFrames.toFloat() / totalFrames.toFloat()
-        if (maxRms < speechStartRmsThreshold * 0.9f || snr < 1.75f) return 0.15f
-        val snrScore = ((snr - 1.5f) / 4.5f).coerceIn(0f, 1f)
+        if (maxRms < speechStartRmsThreshold * 0.75f || snr < 1.25f) return 0.15f
+        val snrScore = ((snr - 1.0f) / 2.5f).coerceIn(0f, 1f)
         val ratioScore = (voicedRatio / 0.35f).coerceIn(0f, 1f)
         return (0.65f * snrScore + 0.35f * ratioScore).coerceIn(0f, 1f)
     }
@@ -200,12 +201,14 @@ class VoiceActivityDetector(
             }
 
             // When assistant is speaking, raise onset threshold to prevent speaker echo false-starts
-            val startMultiplier = if (isAssistantSpeaking) 3.4f else 2.4f
+            // Hardware AEC/NoiseSuppressor already reduce speaker echo. Do not raise
+            // the software gate so high that normal user speech cannot interrupt TTS.
+            val startMultiplier = if (isAssistantSpeaking) 1.45f else 1.55f
             val dynamicStartThreshold = maxOf(
-                speechStartRmsThreshold * (if (isAssistantSpeaking) 1.5f else 1.0f),
+                speechStartRmsThreshold * (if (isAssistantSpeaking) 0.85f else 0.90f),
                 noiseFloor * startMultiplier
             )
-            val dynamicEndThreshold = maxOf(speechEndRmsThreshold, noiseFloor * 1.5f)
+            val dynamicEndThreshold = maxOf(speechEndRmsThreshold * 0.85f, noiseFloor * 1.20f)
 
             val isValidSpeechFrame = rms > dynamicStartThreshold && metrics.isSpeechLike
 
@@ -422,9 +425,10 @@ class VoiceActivityDetector(
         val isBroadbandNoise = zcr > 0.45f || (zeroMeanRms > 50f && zcr > 0.36f && speechBandEnergyRatio > 1.25f)
 
         // 3. Low-frequency wind / breath rumble on mic: AC signal with very low ZCR (<0.018) and sluggish derivative
-        val isLowFreqWind = zeroMeanRms > 50f && zcr < 0.018f && speechBandEnergyRatio < 0.12f
+        // Keep the diagnostic flag, but do not discard low-pitch human voices as wind.
+        val isLowFreqWind = zeroMeanRms > 50f && zcr < 0.012f && speechBandEnergyRatio < 0.08f
 
-        val isSpeechLike = rms > 1f && !isClickOrPop && !isBroadbandNoise && !isLowFreqWind
+        val isSpeechLike = rms > 1f && !isClickOrPop && !isBroadbandNoise
 
         return FrameAcousticMetrics(
             rms = rms,

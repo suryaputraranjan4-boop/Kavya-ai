@@ -132,7 +132,11 @@ class KavyaVoiceService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action ?: ACTION_START
+        val action = intent?.action ?: when {
+            !AppPreferences.isMicEnabled(this) -> ACTION_STOP
+            AppPreferences.getKavyaState(this).equals("SLEEP", ignoreCase = true) -> ACTION_SLEEP
+            else -> ACTION_START
+        }
         Log.d(TAG, "onStartCommand received action: $action")
 
         if (action == ACTION_STOP) {
@@ -185,6 +189,22 @@ class KavyaVoiceService : Service() {
                 }
             }
             ACTION_SLEEP -> {
+                // A sticky service may be recreated with a null Intent after process eviction.
+                // Re-open the microphone first so sleep mode can still hear its wake word.
+                val state = micEngine.engineState.value
+                if (state == MicrophoneEngine.State.IDLE ||
+                    state == MicrophoneEngine.State.STOPPING ||
+                    state == MicrophoneEngine.State.ERROR
+                ) {
+                    if (!micEngine.startListening()) {
+                        Log.e(TAG, "Microphone failed to restart in sleep mode.")
+                        AppPreferences.setMicEnabled(this, false)
+                        AppPreferences.setKavyaState(this, "OFF")
+                        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                        stopSelf(startId)
+                        return START_NOT_STICKY
+                    }
+                }
                 micEngine.setSleeping(true)
             }
             ACTION_STOP -> {
@@ -205,13 +225,17 @@ class KavyaVoiceService : Service() {
                     }
                 } else {
                     micEngine.stopListening()
+                    AppPreferences.setMicEnabled(this, false)
+                    AppPreferences.setKavyaState(this, "OFF")
                     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
+                    return START_NOT_STICKY
                 }
             }
         }
 
-        return START_NOT_STICKY
+        // Keep the explicitly started microphone session alive and permit system recreation.
+        return START_STICKY
     }
 
     override fun onDestroy() {

@@ -252,8 +252,9 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
     }
 
     val micEngineState by com.example.voice.KavyaMicrophoneEngine.engineState.collectAsState()
-    val isMicListening = micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_STARTING ||
-            micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_ACTIVE ||
+    val isMicListening =
+        micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_STARTING ||
+            micEngineState.isListening ||
             micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_SLEEPING
 
     val currentChatTitle = allChats.find { it.id == currentChatId }?.title ?: "Conversation"
@@ -369,10 +370,11 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
                 onSend = { viewModel.sendMessage(it) },
                 onPlusClick = { showAttachmentPopup = !showAttachmentPopup },
                 onMicClick = {
-                    if (isMicListening) {
-                        viewModel.stopListening()
-                    } else {
-                        viewModel.startListening()
+                    when {
+                        micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_MUTED ->
+                            viewModel.toggleMicMute()
+                        isMicListening -> viewModel.stopListening()
+                        else -> viewModel.startListening()
                     }
                 },
                 isMicListening = isMicListening,

@@ -394,8 +394,26 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
                 val alreadyRecording = currentRecord != null &&
                     currentRecord.state == AudioRecord.STATE_INITIALIZED &&
                     currentRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                if (alreadyRecording && recordingJob?.isActive == true) {
+                    Log.d(TAG, "MicrophoneEngine capture loop is healthy. Skipping duplicate start.")
+                    return true
+                }
                 if (alreadyRecording) {
-                    Log.d(TAG, "MicrophoneEngine already active. Skipping duplicate start.")
+                    Log.w(TAG, "AudioRecord is recording but its PCM reader coroutine is inactive; restarting the reader.")
+                    vad.reset()
+                    startRecordingLoop()
+                    _engineState.value = when {
+                        isAssistantSpeaking -> State.TTS_PLAYBACK
+                        isMuted -> State.MUTED
+                        isSleeping -> State.SLEEPING
+                        else -> State.LISTENING
+                    }
+                    _assistantState.value = when {
+                        isAssistantSpeaking -> WakeWordAssistantState.SPEAKING
+                        isMuted -> WakeWordAssistantState.OFF
+                        isSleeping -> WakeWordAssistantState.SLEEPING_WAKE_WORD_LISTENING
+                        else -> WakeWordAssistantState.COMMAND_LISTENING
+                    }
                     return true
                 }
                 isRecordingActive = false
@@ -667,6 +685,18 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
     fun ensureHealthyOnForeground(): Boolean {
         if (!isRecordingActive && _engineState.value != State.ERROR) return false
         val currentRecord = audioRecord
+        val physicalCaptureHealthy = currentRecord != null &&
+            currentRecord.state == AudioRecord.STATE_INITIALIZED &&
+            currentRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING
+        if (isRecordingActive && physicalCaptureHealthy && recordingJob?.isActive != true) {
+            synchronized(stateLock) {
+                if (isRecordingActive && recordingJob?.isActive != true) {
+                    Log.w(TAG, "Restarting inactive PCM reader on foreground recovery without replacing AudioRecord.")
+                    startRecordingLoop()
+                }
+            }
+            return true
+        }
         val needsRecovery = isSilencedByOs ||
             _engineState.value == State.ERROR ||
             currentRecord == null ||
@@ -694,7 +724,8 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
     }
 
     private fun startRecordingLoop() {
-        recordingJob = engineScope.launch(Dispatchers.IO) {
+        if (recordingJob?.isActive == true) return
+        val captureLoop = engineScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             val readBuffer = ByteArray(2048)
             var consecutiveReadErrors = 0
             var consecutiveAllZeroFrames = 0
@@ -785,6 +816,50 @@ class MicrophoneEngine private constructor(private val appContext: Context) {
                 Log.d(TAG, "Exited PCM audio capture loop.")
             }
         }
+        recordingJob = captureLoop
+        captureLoop.invokeOnCompletion {
+            if (isRecordingActive && recordingJob === captureLoop) {
+                Log.w(TAG, "PCM capture loop ended while microphone is still enabled; scheduling recovery.")
+                _engineState.value = State.ERROR
+                _assistantState.value = WakeWordAssistantState.ERROR_RECOVERY
+                engineScope.launch(Dispatchers.IO) {
+                    delay(250L)
+                    if (!isRecordingActive || recordingJob !== captureLoop) return@launch
+
+                    val current = audioRecord
+                    val healthy = current != null &&
+                        current.state == AudioRecord.STATE_INITIALIZED &&
+                        current.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                    if (healthy) {
+                        synchronized(stateLock) {
+                            if (isRecordingActive && recordingJob === captureLoop) {
+                                startRecordingLoop()
+                                _engineState.value = when {
+                                    isAssistantSpeaking -> State.TTS_PLAYBACK
+                                    isMuted -> State.MUTED
+                                    isSleeping -> State.SLEEPING
+                                    else -> State.LISTENING
+                                }
+                                _assistantState.value = when {
+                                    isAssistantSpeaking -> WakeWordAssistantState.SPEAKING
+                                    isMuted -> WakeWordAssistantState.OFF
+                                    isSleeping -> WakeWordAssistantState.SLEEPING_WAKE_WORD_LISTENING
+                                    else -> WakeWordAssistantState.COMMAND_LISTENING
+                                }
+                            }
+                        }
+                    } else {
+                        val recovered = recoverAudioRecord(current)
+                        if (recovered && isRecordingActive) {
+                            synchronized(stateLock) {
+                                if (isRecordingActive) startRecordingLoop()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        captureLoop.start()
     }
 
     /**
