@@ -240,7 +240,8 @@ class VoiceEngineManager private constructor(private val appContext: Context) {
             var playbackQueued = false
             try {
                 synthesisMutex.withLock {
-                    updateSpeakingState(true)
+                    // Playback callbacks drive speaking state. Synthesis/network wait time
+                    // must remain interruptible and must not raise the microphone gate.
                     when (engine) {
                         VoiceEngine.GEMINI_VOICE -> {
                             val isStrictOffline = com.example.ai.OfflinePrivacyGuard.isStrictOfflineMode(appContext)
