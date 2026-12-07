@@ -278,7 +278,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        com.example.orchestrator.AiAuthorityGateway.invalidateAllOnStartup()
         // Sync saved Live Voice preferences into observable state on startup (without starting mic).
         com.example.voice.LiveVoiceService.reloadSettings(application)
         viewModelScope.launch {
