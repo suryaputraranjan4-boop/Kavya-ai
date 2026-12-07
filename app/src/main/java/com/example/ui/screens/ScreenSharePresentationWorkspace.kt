@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -819,7 +818,7 @@ private fun StandardStudioPresentation(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Contextual Explanation Card with Voice Narration
+        // Contextual Explanation Card
         Surface(
             color = theme.surfaceColor,
             shape = RoundedCornerShape(18.dp),
@@ -827,36 +826,14 @@ private fun StandardStudioPresentation(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = activeExplanation?.title ?: "Visual Screen Understanding",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = theme.primaryColor
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    IconButton(
-                        onClick = {
-                            val narration = activeExplanation?.detailParagraph ?: activeExplanation?.oneLineSummary
-                            if (!narration.isNullOrBlank()) {
-                                viewModel.speakMessage(narration)
-                            }
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Narrate with Voice Studio",
-                            tint = theme.primaryColor
-                        )
-                    }
-                }
+                Text(
+                    text = activeExplanation?.title ?: "Visual Screen Understanding",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = theme.primaryColor
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -893,8 +870,7 @@ private fun StandardStudioPresentation(
             Spacer(modifier = Modifier.height(14.dp))
             SnapshotVaultSection(
                 snapshots = snapshotVault,
-                theme = theme,
-                onSpeakSnapshot = { text -> viewModel.speakMessage(text) }
+                theme = theme
             )
         }
 
@@ -1066,38 +1042,6 @@ private fun AdvancedWorkspacePresentation(
                     }
                 }
 
-                // Voice Studio Narration Trigger Card
-                Surface(
-                    color = theme.surfaceColor,
-                    shape = RoundedCornerShape(14.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, theme.secondaryColor.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Text(
-                            text = "VOICE STUDIO NARRATION",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = theme.secondaryColor,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Button(
-                            onClick = {
-                                val text = activeExplanation?.detailParagraph ?: screenContext ?: "Screen is active"
-                                viewModel.speakMessage(text)
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = theme.secondaryColor),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Narrate Screen", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
             }
         }
 
@@ -1128,7 +1072,7 @@ private fun AdvancedWorkspacePresentation(
                     "Chrome & Surface Resize Guard" to true,
                     "OCR & Accessibility URL Context" to true,
                     "Vision & Region Select AI" to true,
-                    "Voice Studio & Snapshot Vault" to true
+                    "Visual Insights & Snapshot Vault" to true
                 )
 
                 stages.forEachIndexed { index, (label, active) ->
@@ -1177,8 +1121,7 @@ private fun AdvancedWorkspacePresentation(
         if (snapshotVault.isNotEmpty()) {
             SnapshotVaultSection(
                 snapshots = snapshotVault,
-                theme = theme,
-                onSpeakSnapshot = { text -> viewModel.speakMessage(text) }
+                theme = theme
             )
         }
 
@@ -1271,8 +1214,7 @@ private fun BrowserQuickActionsBar(theme: JarvisThemePreset) {
 @Composable
 private fun SnapshotVaultSection(
     snapshots: List<ScreenShareManager.ScreenInsightSnapshot>,
-    theme: JarvisThemePreset,
-    onSpeakSnapshot: (String) -> Unit
+    theme: JarvisThemePreset
 ) {
     val clipboard = LocalClipboardManager.current
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
@@ -1340,17 +1282,6 @@ private fun SnapshotVaultSection(
                                             imageVector = Icons.Default.ContentCopy,
                                             contentDescription = "Copy Insight",
                                             tint = Color.White.copy(alpha = 0.75f),
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onSpeakSnapshot(item.summary) },
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                            contentDescription = "Speak Insight",
-                                            tint = theme.primaryColor,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }

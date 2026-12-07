@@ -79,7 +79,7 @@ fun DebugDashboardScreen(onBack: (() -> Unit)? = null) {
         
         DashboardCard("Global State Manager (KAVYA_STATE_MANAGER)") {
             StatRow("Conversation", globalState.conversationState)
-            StatRow("Voice", globalState.voiceState.name)
+            StatRow("Assistant", globalState.assistantState.name)
             StatRow("CGI", globalState.cgiState)
             StatRow("Active Tool", globalState.activeTool ?: "None")
             StatRow("App Context", globalState.currentApp ?: "None")
@@ -90,7 +90,6 @@ fun DebugDashboardScreen(onBack: (() -> Unit)? = null) {
             StatRow("Requests This Hour", "${quota.currentRequestsInHour}")
             StatRow("Requests This Minute", "${quota.currentRequestsInMinute}")
             StatRow("Active Foreground Requests", "${quota.currentActiveRequests}")
-            StatRow("Total Voice Generation Req", "${quota.totalVoiceRequests}")
             StatRow("Proactive Requests", "${quota.proactiveRequestsCount}")
         }
         

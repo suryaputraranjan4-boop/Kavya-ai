@@ -288,12 +288,6 @@ fun KavyaSideMenu(
                             onClick = { navigateTo(navController, drawerState, scope, "ai_api_hub") }
                         )
                         DrawerItemGlass(
-                            icon = Icons.Default.RecordVoiceOver,
-                            label = "Voice Studio",
-                            isSelected = currentRoute == "voice_settings",
-                            onClick = { navigateTo(navController, drawerState, scope, "voice_settings") }
-                        )
-                        DrawerItemGlass(
                             icon = Icons.Default.Language,
                             label = "Language",
                             isSelected = currentRoute == "language",

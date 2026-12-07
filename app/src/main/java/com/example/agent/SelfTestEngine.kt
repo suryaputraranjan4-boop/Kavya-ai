@@ -42,11 +42,10 @@ data class SystemSelfTestReport(
  * Self-Test and Health Diagnostic Engine for Kavya.
  * Performs rigorous end-to-end verification of all subsystems:
  * 1. Gemini API Connection
- * 2. Voice & Audio Player
- * 3. Accessibility Service Health
- * 4. Deterministic App Resolver
- * 5. UI & Screen Inspector
- * 6. Long-Term Memory (Room DB)
+ * 2. Accessibility Service Health
+ * 3. Deterministic App Resolver
+ * 4. UI & Screen Inspector
+ * 5. Long-Term Memory (Room DB)
  */
 object SelfTestEngine {
 
@@ -78,11 +77,8 @@ object SelfTestEngine {
         // 5. Memory Engine & Room DB Persistence
         results.add(testMemoryPersistence(context, memoryEngine))
 
-        // 6. Gemini API & Connection
+        // 5. Gemini API & Connection
         results.add(testGeminiConnection(context, kavyaAI))
-
-        // 7. Voice Manager & Audio System
-        results.add(testVoiceSystem(context))
 
         val overall = when {
             results.any { it.status == HealthStatus.FAIL } -> HealthStatus.FAIL
@@ -222,15 +218,5 @@ object SelfTestEngine {
                 details = "Gemini API key is not configured in BuildConfig / environment."
             )
         }
-    }
-
-    private fun testVoiceSystem(context: Context): ComponentHealth {
-        val pitch = AppPreferences.getVoicePitch(context)
-        val speed = AppPreferences.getVoiceSpeed(context)
-        return ComponentHealth(
-            name = "Gemini Voice Synthesis",
-            status = HealthStatus.PASS,
-            details = "Voice audio pipeline active. Voice: Aoede (Natural Indian English/Hindi), Pitch: ${pitch}x, Speed: ${speed}x."
-        )
     }
 }

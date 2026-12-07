@@ -716,14 +716,8 @@ object ExplanationStepController {
     private val _isAutoPlaying = MutableStateFlow(false)
     val isAutoPlaying: StateFlow<Boolean> = _isAutoPlaying.asStateFlow()
 
-    private val _isMuted = MutableStateFlow(false)
-    val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
-
     private val controllerScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var autoPlayJob: Job? = null
-
-    var onSpeakStep: ((String) -> Unit)? = null
-    var onStopSpeaking: (() -> Unit)? = null
 
     fun startSequence(
         newSteps: List<ScreenAnnotationStep>,
@@ -742,7 +736,6 @@ object ExplanationStepController {
         val first = normalized.first()
         _currentStep.value = first
         syncWithOverlayController(first)
-        speakIfEnabled(first)
 
         if (autoAdvance && normalized.size > 1) {
             startAutoWalkthrough()
@@ -776,7 +769,6 @@ object ExplanationStepController {
         val step = list[index]
         _currentStep.value = step
         syncWithOverlayController(step)
-        speakIfEnabled(step)
         return step
     }
 
@@ -786,16 +778,6 @@ object ExplanationStepController {
             _isAutoPlaying.value = false
         } else {
             startAutoWalkthrough()
-        }
-    }
-
-    fun toggleMute() {
-        val newMuted = !_isMuted.value
-        _isMuted.value = newMuted
-        if (newMuted) {
-            onStopSpeaking?.invoke()
-        } else {
-            _currentStep.value?.let { speakIfEnabled(it) }
         }
     }
 
@@ -828,12 +810,6 @@ object ExplanationStepController {
         }
     }
 
-    private fun speakIfEnabled(step: ScreenAnnotationStep) {
-        if (!_isMuted.value && step.spokenExplanation.isNotBlank()) {
-            onSpeakStep?.invoke(step.spokenExplanation)
-        }
-    }
-
     private fun syncWithOverlayController(step: ScreenAnnotationStep) {
         val instruction = VisualInstruction(
             type = VisualInstructionType.HIGHLIGHT_BOX,
@@ -852,7 +828,6 @@ object ExplanationStepController {
         _steps.value = emptyList()
         _currentStepIndex.value = 0
         _currentStep.value = null
-        onStopSpeaking?.invoke()
     }
 }
 
@@ -867,11 +842,9 @@ fun ExplanationPanel(
     activePlan: JarvisVisualPlan?,
     theme: JarvisThemePreset,
     isAutoPlaying: Boolean,
-    isMuted: Boolean,
     onPreviousStep: () -> Unit,
     onNextStep: () -> Unit,
     onToggleAutoPlay: () -> Unit,
-    onToggleMute: () -> Unit,
     onToggleDim: () -> Unit,
     onExplainScreenAgain: () -> Unit,
     onDismiss: () -> Unit,
@@ -957,21 +930,6 @@ fun ExplanationPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    // Mute / Speak Toggle
-                    IconButton(
-                        onClick = onToggleMute,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .testTag("jarvis_panel_mute_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = if (isMuted) "Unmute Voice" else "Mute Voice",
-                            tint = if (isMuted) Color.White.copy(alpha = 0.5f) else theme.primaryColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
                     // Spotlight Dim Toggle
                     if (currentStep != null) {
                         IconButton(

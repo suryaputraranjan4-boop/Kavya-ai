@@ -6,7 +6,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.ai.AiErrorCategory
 import com.example.ai.AiErrorClassifier
 import com.example.ai.SecretRedactor
-import com.example.ai.VoiceInputErrorCategory
 import com.example.agent.AnalyzedNode
 import com.example.agent.ConversationContextManager
 import com.example.agent.UniversalTaskDecomposer
@@ -79,20 +78,7 @@ class KavyaComprehensiveTestInfrastructureTest {
     }
 
     // ==========================================
-    // 2. Voice & Microphone Error Tests
-    // ==========================================
-
-    @Test
-    fun testVoiceInputErrorClassification() {
-        val permError = AiErrorClassifier.classifySpeechRecognizerError(android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
-        assertEquals(VoiceInputErrorCategory.MIC_PERMISSION_DENIED, permError)
-
-        val noMatchError = AiErrorClassifier.classifySpeechRecognizerError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)
-        assertEquals(VoiceInputErrorCategory.NO_SPEECH_RECOGNIZED, noMatchError)
-    }
-
-    // ==========================================
-    // 3. Multi-Signal Screen Understanding Tests
+    // 2. Multi-Signal Screen Understanding Tests
     // ==========================================
 
     @Test

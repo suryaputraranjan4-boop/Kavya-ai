@@ -40,7 +40,7 @@ import com.example.memory.okf.OkfCategory
 import com.example.memory.okf.OkfMemoryRepository
 import com.example.memory.okf.OkfMemoryTools
 import com.example.memory.okf.OkfProvenance
-import com.example.ui.components.VoiceState
+import com.example.ui.components.AssistantActivityState
 import com.example.utils.AppLaunchDiagnostic
 import com.example.utils.CommandRouter
 import com.example.utils.InstalledApp
@@ -85,8 +85,8 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val aiClient = com.example.ai.AIModelRouter(application)
-    private val _voiceState = MutableStateFlow(VoiceState.IDLE)
-    val voiceState: StateFlow<VoiceState> = _voiceState.asStateFlow()
+    private val _assistantState = MutableStateFlow(AssistantActivityState.IDLE)
+    val assistantState: StateFlow<AssistantActivityState> = _assistantState.asStateFlow()
 
     private val _emotionState = MutableStateFlow(com.example.ui.components.EmotionState.NEUTRAL)
     val emotionState: StateFlow<com.example.ui.components.EmotionState> = _emotionState.asStateFlow()
@@ -98,39 +98,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     private val _latestKavyaCaption = MutableStateFlow<String?>(null)
     val latestKavyaCaption: StateFlow<String?> = _latestKavyaCaption.asStateFlow()
 
-    val geminiPlayer = com.example.ai.GeminiAudioPlayer(
-        context = application,
-        onSpeakingStateChanged = { isSpeaking ->
-            if (isSpeaking) {
-                bargeInController.onSpeakingStarted()
-                _voiceState.value = VoiceState.SPEAKING
-                com.example.state.KavyaStateManager.updateVoiceState(VoiceState.SPEAKING)
-            } else {
-                bargeInController.onSpeakingFinished()
-                if (_voiceState.value == VoiceState.SPEAKING) {
-                    _voiceState.value = VoiceState.IDLE
-                    com.example.state.KavyaStateManager.updateVoiceState(VoiceState.IDLE)
-                }
-                _latestKavyaCaption.value = null
-            }
-        },
-        onAudioChunkStarted = { spokenChunk ->
-            if (spokenChunk.isNotBlank()) {
-                _latestKavyaCaption.value = spokenChunk
-            }
-        }
-    )
-
-    val bargeInController: com.example.ai.BargeInController = com.example.ai.BargeInController(
-        audioPlayer = geminiPlayer,
-        onBargeInTriggered = {
-            _latestKavyaCaption.value = ""
-            _voiceState.value = VoiceState.IDLE
-            com.example.state.KavyaStateManager.updateVoiceState(VoiceState.IDLE)
-        }
-    )
-
-    val voiceEngine = com.example.ai.KavyaVoiceEngine(application, geminiPlayer, KavyaAI(application))
     private val database = AppDatabase.getDatabase(application)
     private val chatDao = database.chatDao()
     val memoryDao = database.memoryDao()
@@ -212,11 +179,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
         _agentActionStatus.value = "Action stopped."
         _latestKavyaCaption.value = "रुक गई हूँ। Action रोक दिया गया है।"
         com.example.state.KavyaStateManager.updateTaskState(com.example.state.TaskState.STOPPED, reason)
-        if (_autoSpeak.value) {
-            viewModelScope.launch {
-                voiceEngine.processAndSpeak("रुक गई हूँ। Action रोक दिया गया है।", enqueue = false)
-            }
-        }
     }
 
     fun clearErrorState() {
@@ -247,66 +209,21 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
-        val savedPitch = com.example.utils.AppPreferences.getVoicePitch(application)
-        val savedSpeed = com.example.utils.AppPreferences.getVoiceSpeed(application)
-
         viewModelScope.launch {
             kotlinx.coroutines.flow.combine(
                 com.example.state.KavyaStateManager.state,
-                com.example.voice.KavyaMicrophoneEngine.engineState,
                 com.example.services.ScreenShareManager.state
-            ) { global, micState, shareState ->
-                Triple(global, micState, shareState)
-            }.collect { (global, micState, shareState) ->
-                _voiceState.value = global.voiceState
+            ) { global, shareState ->
+                Pair(global, shareState)
+            }.collect { (global, shareState) ->
+                _assistantState.value = global.assistantState
                 val screenSharingLive = shareState is com.example.services.ScreenShareManager.ScreenShareState.Active ||
                     shareState is com.example.services.ScreenShareManager.ScreenShareState.StaleFrame ||
                     shareState is com.example.services.ScreenShareManager.ScreenShareState.Paused
-                com.example.visual.JarvisOverlayController.syncWithMicrophoneState(
-                    micState = micState,
-                    voiceState = global.voiceState,
+                com.example.visual.JarvisOverlayController.syncWithAssistantState(
+                    assistantState = global.assistantState,
                     isScreenSharingActive = screenSharingLive
                 )
-            }
-        }
-
-        viewModelScope.launch {
-            com.example.agent.MicrophoneEngine.getInstance(application).amplitude.collect { amp ->
-                com.example.visual.JarvisOverlayController.setAudioAmplitude(amp)
-            }
-        }
-
-        com.example.visual.ExplanationStepController.onSpeakStep = { textToSpeak ->
-            if (_autoSpeak.value && textToSpeak.isNotBlank()) {
-                voiceEngine.processAndSpeak(textToSpeak, enqueue = false)
-            }
-        }
-        com.example.visual.ExplanationStepController.onStopSpeaking = {
-            voiceEngine.stop()
-        }
-
-        com.example.visual.JarvisGuidanceEngine.externalSpeakCallback = { textToSpeak ->
-            if (textToSpeak.isNotBlank()) {
-                voiceEngine.processAndSpeak(textToSpeak, enqueue = false)
-            }
-        }
-        com.example.visual.JarvisGuidanceEngine.externalStopSpeakCallback = {
-            voiceEngine.stop()
-        }
-
-        voiceEngine.onSpeakingStateChanged = { isSpeaking ->
-            com.example.voice.KavyaMicrophoneEngine.onKavyaSpeakingChanged(isSpeaking)
-        }
-
-        com.example.voice.KavyaMicrophoneEngine.init(application)
-        com.example.voice.KavyaMicrophoneEngine.setUserInterruptionListener {
-            bargeInController.onUserInterrupted()
-            voiceEngine.stop()
-        }
-
-        com.example.voice.KavyaMicrophoneEngine.setCommandListener { recognizedText ->
-            viewModelScope.launch {
-                sendMessage(recognizedText)
             }
         }
 
@@ -356,9 +273,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     private val _screenContextText = MutableStateFlow<String?>(null)
     val screenContextText: StateFlow<String?> = _screenContextText.asStateFlow()
 
-    private val _autoSpeak = MutableStateFlow(true)
-    val autoSpeak: StateFlow<Boolean> = _autoSpeak.asStateFlow()
-
     private val _pendingConfirmation = MutableStateFlow<PendingConfirmation?>(null)
     val pendingConfirmation: StateFlow<PendingConfirmation?> = _pendingConfirmation.asStateFlow()
 
@@ -379,9 +293,7 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
         val pending = _pendingConfirmation.value
         _pendingConfirmation.value = null
         pending?.onCancel?.invoke()
-        viewModelScope.launch {
-            voiceEngine.speak("Action cancelled for security.")
-        }
+        _latestKavyaCaption.value = "Action cancelled for security."
     }
 
     private suspend fun requestUserConfirmation(
@@ -438,36 +350,9 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     // Keep the latest user command instead of silently dropping it while another turn is running.
     @Volatile private var queuedPrompt: String? = null
 
-    fun setVoiceState(state: VoiceState) {
-        _voiceState.value = state
-        com.example.state.KavyaStateManager.updateVoiceState(state)
-        proactiveController.onKavyaSpeechStateChanged(state == VoiceState.SPEAKING)
-    }
-
-    fun startListening() {
-        com.example.voice.KavyaMicrophoneEngine.startService(getApplication())
-    }
-
-    fun stopListening() {
-        com.example.voice.KavyaMicrophoneEngine.stopService(getApplication())
-    }
-
-    fun sleepMicrophone() {
-        com.example.voice.KavyaMicrophoneEngine.sleep(getApplication())
-    }
-
-    fun wakeMicrophone() {
-        val app = getApplication<Application>()
-        val mic = com.example.voice.KavyaMicrophoneEngine.getInstance()
-        if (mic == null) {
-            com.example.voice.KavyaMicrophoneEngine.startService(app)
-        } else {
-            com.example.voice.KavyaMicrophoneEngine.wake(app)
-        }
-    }
-
-    fun toggleMicMute(): Boolean {
-        return com.example.voice.KavyaMicrophoneEngine.toggleMute(getApplication())
+    fun setAssistantState(state: AssistantActivityState) {
+        _assistantState.value = state
+        com.example.state.KavyaStateManager.updateAssistantState(state)
     }
 
     private fun handleProactiveSpeech(text: String?, reason: String) {
@@ -476,45 +361,12 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
         return
     }
 
-    private suspend fun generateDynamicProactiveSpeech(reason: String, chatId: String): String? {
-        return try {
-            val historyEntities = _messages.value
-                .filter { !it.isLoading && !it.isError }
-                .takeLast(8)
-                .map { MessageEntity(it.id, chatId, it.text, it.isUser, 0) }
-            
-            val screenContext = screenInspector.getScreenContextString()
-            val prompt = "PROACTIVE COMPANION TRIGGER: $reason\n\nYou are Kavya, a friendly AI companion. Generate a short, natural proactive response (1-2 sentences max) in conversational Hinglish. \nCRITICAL RULES:\n- Mix behaviors (observations, comments, humor, encouragement, suggestions).\n- DO NOT always end with a question. In fact, avoid questions unless strictly necessary.\n- Do NOT use XML action tags here."
-            
-            val response = aiClient.chat(
-                prompt = prompt,
-                history = historyEntities,
-                screenContext = screenContext,
-                memoryContext = "",
-                isProactiveMode = true
-            )
-            
-            // If proactive speech hits an error (e.g. rate limit), fail silently instead of bothering the user
-            if (response.contains("high traffic") || response.contains("busy right now") || response.startsWith("[sad]")) {
-                return null
-            }
-            
-            val clean = response.replace("<ACTION:[^>]+>".toRegex(), "").trim()
-            if (clean.isNotBlank()) clean else null
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to generate dynamic proactive speech (${e.javaClass.simpleName}).")
-            null
-        }
-    }
-
-    fun setAutoSpeak(enabled: Boolean) {
-        _autoSpeak.value = enabled
-    }
-
-    fun setVoiceSettings(pitch: Float, rate: Float) {
-        voiceEngine.setBaseVoiceProfile(pitch, rate)
+    private fun cleanAssistantResponseText(raw: String): String {
+        return raw
+            .replace(Regex("<ACTION:[^>]+>"), "")
+            .replace(Regex("<KUCP_TOOL[^>]*>[\\s\\S]*?</KUCP_TOOL>"), "")
+            .replace(Regex("^\\s*\\[(neutral|happy|excited|curious|thoughtful|surprised|confused|concerned|sad|calm|playful|proud|embarrassed|tired)]\\s*", RegexOption.IGNORE_CASE), "")
+            .trim()
     }
 
     val screenShareState: StateFlow<com.example.services.ScreenShareManager.ScreenShareState> =
@@ -646,7 +498,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startNewChat() {
-        voiceEngine.stop()
         val newChatId = UUID.randomUUID().toString()
         _currentChatId.value = newChatId
         _messages.value = emptyList()
@@ -724,7 +575,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadChat(chatId: String) {
-        voiceEngine.stop()
         _currentChatId.value = chatId
         messagesJob?.cancel()
         messagesJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -834,72 +684,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Persists and processes a recorded voice message in Chat (Phase 8).
-     * Supports playback from private storage, transcription (when online), and AI response/summary.
-     */
-    fun sendVoiceMessage(audioFile: java.io.File, durationSec: Int, pcmData: ByteArray?) {
-        if (!audioFile.exists() || audioFile.length() <= 0L) {
-            sendMessage("Recorded voice message file is empty or missing.")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            val chatId = _currentChatId.value ?: UUID.randomUUID().toString().also { id ->
-                _currentChatId.value = id
-                chatDao.insertChat(ChatEntity(id = id, title = "Voice Message", timestamp = System.currentTimeMillis()))
-            }
-            val safeDuration = durationSec.coerceAtLeast(1)
-            val isOfflineNow = _isOfflineMode.value ||
-                aiClient.isOfflineMode() ||
-                com.example.ai.OfflinePrivacyGuard.isStrictOfflineMode(getApplication<Application>())
-            val kavyaAi = KavyaAI(getApplication<Application>())
-            val transcript = if (pcmData != null && pcmData.isNotEmpty()) {
-                try {
-                    val rawTr = kavyaAi.transcribeAudio(pcmData, 16000)
-                    com.example.utils.SpeechSanitizer.sanitize(rawTr)
-                } catch (_: Exception) {
-                    ""
-                }
-            } else {
-                ""
-            }
-            val asrDiagnostic = kavyaAi.lastTranscriptionStatusMessage
-
-            val voiceTag = "[VOICE_MESSAGE:${audioFile.absolutePath}|${safeDuration}s]"
-            val userBubbleText = if (transcript.isNotBlank()) {
-                "$voiceTag\n🎤 Voice Note (${safeDuration}s): \"$transcript\""
-            } else if (isOfflineNow) {
-                "$voiceTag\n🎤 Voice Note (${safeDuration}s) [Saved locally — Offline Mode]"
-            } else {
-                "$voiceTag\n🎤 Voice Note (${safeDuration}s)"
-            }
-
-            val userId = UUID.randomUUID().toString()
-            chatDao.insertMessage(MessageEntity(userId, chatId, userBubbleText, true, System.currentTimeMillis()))
-            _messages.value = _messages.value + ChatMessage(userId, userBubbleText, true)
-
-            if (transcript.isNotBlank()) {
-                processAgentLoop(
-                    prompt = "The user sent a ${safeDuration}-second voice message with transcript: \"$transcript\". Respond naturally to their message and provide a helpful answer or summary.",
-                    chatId = chatId,
-                    userMsgEntity = null,
-                    recursionDepth = 0
-                )
-            } else {
-                val replyText = if (isOfflineNow) {
-                    val detail = asrDiagnostic?.takeIf { it.isNotBlank() }
-                        ?: "Local offline speech model (Whisper Tiny Multilingual ONNX) is not installed or detected no clear speech."
-                    "Your ${safeDuration}-second voice message has been saved locally. $detail"
-                } else {
-                    "Your ${safeDuration}-second voice message has been saved to chat, but no clear speech transcript was detected. You can replay it above or record again."
-                }
-                val assistantId = UUID.randomUUID().toString()
-                chatDao.insertMessage(MessageEntity(assistantId, chatId, replyText, false, System.currentTimeMillis()))
-                _messages.value = _messages.value + ChatMessage(assistantId, replyText, false)
-            }
-        }
-    }
-
-    /**
      * Renders each page of a selected PDF and analyzes its actual visual content.
      * Works both online (cloud multimodal) and in strict offline mode (local SmolVLM2 / Florence-2 / ML Kit OCR).
      * Limits page count and render dimensions to keep memory use bounded.
@@ -976,47 +760,25 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendMessage(text: String) {
-        val sanitizedPrompt = com.example.utils.SpeechSanitizer.sanitize(text)
-        if (sanitizedPrompt.isBlank() || com.example.utils.SpeechSanitizer.isNoiseOnly(text)) {
-            Log.w(TAG, "Suppressed noise or blank input in sendMessage: '$text'")
+        val trimmedPrompt = text.trim()
+        if (trimmedPrompt.isBlank()) {
             return
         }
 
-        val normalized = text.lowercase(java.util.Locale.ROOT).trim()
-        val wakeCommand = normalized == "wake kavya" || normalized == "wake up kavya" || normalized == "hey kavya" || normalized == "hi kavya" || normalized == "hello kavya" || normalized == "kavya wake up"
-        val sleepCommand = normalized == "sleep kavya" || normalized == "kavya sleep" || normalized == "go to sleep kavya" || normalized == "kavya go to sleep" || normalized == "so jao kavya"
+        val normalized = trimmedPrompt.lowercase(java.util.Locale.ROOT)
         val stopCommand = normalized == "stop kavya" || normalized == "kavya stop" || normalized == "stop kavia" || normalized == "kavya ruko" || normalized == "ruko kavya"
 
-        if (wakeCommand) {
-            wakeMicrophone()
-            _latestKavyaCaption.value = "I am awake."
-            return
-        }
-        if (sleepCommand) {
-            sleepMicrophone()
-            _latestKavyaCaption.value = "Sleep mode on. Say Wake Kavya to wake me."
-            return
-        }
-        if (stopCommand) {
-            stopListening()
-            emergencyStop("Voice stop command: $text")
+        if (stopCommand || visualActionEngine.safetyController.isStopCommand(trimmedPrompt)) {
+            emergencyStop("Stop command: $trimmedPrompt")
             return
         }
 
-        // Emergency Stop Voice Trigger (Hindi / English: stop, ruko, cancel, bas, etc.)
-        if (visualActionEngine.safetyController.isStopCommand(text)) {
-            stopListening()
-            emergencyStop("Voice stop command: $text")
-            return
-        }
-        
         // Queue the latest command instead of silently dropping it during an active turn.
         if (_isProcessing.value) {
-            queuedPrompt = text.trim()
+            queuedPrompt = trimmedPrompt
             return
         }
-        
-        voiceEngine.stop() // Immediate barge-in stop
+
         val chatId = _currentChatId.value ?: run {
             val newId = java.util.UUID.randomUUID().toString()
             _currentChatId.value = newId
@@ -1031,12 +793,11 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Check for Silence / Resume / Proactive control commands
-        val silenceCheck = com.example.proactive.SilenceCommandDetector.evaluate(text)
+        val silenceCheck = com.example.proactive.SilenceCommandDetector.evaluate(trimmedPrompt)
         if (silenceCheck.detected) {
             when (silenceCheck.action) {
                 com.example.proactive.SilenceAction.TURN_OFF_PROACTIVE -> {
                     proactiveController.setProactiveMode(false)
-                    voiceEngine.stop()
                 }
                 com.example.proactive.SilenceAction.TURN_ON_PROACTIVE -> {
                     proactiveController.setProactiveMode(true)
@@ -1044,7 +805,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 com.example.proactive.SilenceAction.TEMPORARY_SILENCE -> {
                     proactiveController.setTemporarySilence(silenceCheck.silenceDurationMs)
-                    voiceEngine.stop()
                 }
                 com.example.proactive.SilenceAction.DECREASE_FREQUENCY -> {
                     proactiveController.setFrequency(com.example.proactive.ProactiveFrequency.QUIET)
@@ -1059,11 +819,11 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
             val userMsgEntity = MessageEntity(
                 id = userMsgId,
                 chatId = chatId,
-                text = text,
+                text = trimmedPrompt,
                 isUser = true,
                 timestamp = System.currentTimeMillis()
             )
-            _messages.value = _messages.value + ChatMessage(id = userMsgId, text = text, isUser = true)
+            _messages.value = _messages.value + ChatMessage(id = userMsgId, text = trimmedPrompt, isUser = true)
 
             val modelMsgId = UUID.randomUUID().toString()
             val modelMsg = ChatMessage(id = modelMsgId, text = silenceCheck.confirmationText, isUser = false)
@@ -1081,9 +841,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                         timestamp = System.currentTimeMillis()
                     )
                 )
-                if (_autoSpeak.value) {
-                    voiceEngine.processAndSpeak(silenceCheck.confirmationText, enqueue = false)
-                }
             }
             return
         }
@@ -1092,15 +849,15 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
         val userMsgEntity = MessageEntity(
             id = userMsgId,
             chatId = chatId,
-            text = text,
+            text = trimmedPrompt,
             isUser = true,
             timestamp = System.currentTimeMillis()
         )
-        
-        val userMsg = ChatMessage(id = userMsgId, text = text, isUser = true)
+
+        val userMsg = ChatMessage(id = userMsgId, text = trimmedPrompt, isUser = true)
         _messages.value = _messages.value + userMsg
-        
-        processAgentLoop(chatId, userMsgEntity, text, recursionDepth = 0)
+
+        processAgentLoop(chatId, userMsgEntity, trimmedPrompt, recursionDepth = 0)
     }
 
     fun selectCandidateApp(app: InstalledApp, originalQuery: String) {
@@ -1120,8 +877,8 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
         _messages.value = _messages.value + loadingMsg
         
         _isProcessing.value = true
-        _voiceState.value = VoiceState.EXECUTING
-        com.example.state.KavyaStateManager.updateVoiceState(VoiceState.EXECUTING)
+        _assistantState.value = AssistantActivityState.EXECUTING
+        com.example.state.KavyaStateManager.updateAssistantState(AssistantActivityState.EXECUTING)
         com.example.state.KavyaStateManager.setGeminiState("PROCESSING")
         _latestKavyaCaption.value = null
 
@@ -1132,7 +889,7 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                 if (userMsgEntity != null) {
                     chatDao.insertMessage(userMsgEntity)
                     if (_messages.value.size <= 2) {
-                        val cleanForTitle = com.example.utils.SpeechSanitizer.sanitize(prompt)
+                        val cleanForTitle = prompt.trim()
                         val derivedTitle = if (cleanForTitle.isNotBlank()) {
                             cleanForTitle.take(28).replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
                         } else {
@@ -1145,12 +902,11 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                 var aType: String? = null
                 var aParam: String? = null
                 var isAmbiguous = false
-                var alreadySpoken = false
                 var candidateApps: List<InstalledApp> = emptyList()
                 var launchDiagnostic: AppLaunchDiagnostic? = null
                 var executionResultStr = ""
 
-                // 0. Voice-driven Screen Share & JARVIS Guidance Controls (Phases 5 & 12)
+                // 0. Text-driven Screen Share & JARVIS Guidance Controls
                 val lowerPromptTrimmed = prompt.lowercase(java.util.Locale.ROOT).trim()
                 val isStartScreenShare = lowerPromptTrimmed in listOf(
                     "start screen share", "screen share start karo", "screen share chalu karo",
@@ -1174,43 +930,26 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         "Opening Screen Share permission prompt. Tap Start Now to share your screen with the Unified JARVIS Live Overlay."
                     }
-                    if (_autoSpeak.value) {
-                        voiceEngine.processAndSpeak(cleanResponse, enqueue = false)
-                        alreadySpoken = true
-                    }
                 } else if (isStopScreenShare) {
                     stopScreenShare()
                     cleanResponse = "Screen Share has been stopped."
-                    if (_autoSpeak.value) {
-                        voiceEngine.processAndSpeak(cleanResponse, enqueue = false)
-                        alreadySpoken = true
-                    }
                 } else if (isPauseScreenShare) {
                     com.example.services.ScreenShareManager.setUserPaused(true)
                     cleanResponse = "Screen Share paused for privacy."
-                    if (_autoSpeak.value) {
-                        voiceEngine.processAndSpeak(cleanResponse, enqueue = false)
-                        alreadySpoken = true
-                    }
                 } else if (isResumeScreenShare) {
                     com.example.services.ScreenShareManager.setUserPaused(false)
                     cleanResponse = "Screen Share resumed."
-                    if (_autoSpeak.value) {
-                        voiceEngine.processAndSpeak(cleanResponse, enqueue = false)
-                        alreadySpoken = true
-                    }
                 } else {
-                    val jarvisVoiceControlReply = com.example.visual.JarvisGuidanceEngine.handleVoiceGuidanceControlCommand(
+                    val jarvisControlReply = com.example.visual.JarvisGuidanceEngine.handleGuidanceControlCommand(
                         getApplication(),
                         prompt
                     )
-                    if (jarvisVoiceControlReply != null) {
-                        cleanResponse = jarvisVoiceControlReply
-                        alreadySpoken = true
+                    if (jarvisControlReply != null) {
+                        cleanResponse = jarvisControlReply
                     }
                 }
 
-                // 0a. Master Intent Gate (Requirements 1, 2, 3)
+                // 0a. Master Intent Gate
                 val gateDecision = com.example.agent.IntentGate.evaluate(prompt, commandRouter.appResolver)
                 val isConversationalTurn = gateDecision.category in listOf(
                     com.example.agent.IntentCategory.CHAT,
@@ -1218,11 +957,8 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                     com.example.agent.IntentCategory.EXPLANATION
                 )
 
-                // Requirement 34: Automation Event Logging
-                com.example.agent.AutomationEventLogger.voice(prompt)
-                com.example.agent.AutomationEventLogger.parsed("GateCategory=${gateDecision.category}, Target=${gateDecision.targetApp}, Reasoning=${gateDecision.reasoning}")
+                com.example.agent.AutomationEventLogger.parsed("Input='$prompt', GateCategory=${gateDecision.category}, Target=${gateDecision.targetApp}, Reasoning=${gateDecision.reasoning}")
 
-                // Requirement 20: STOP and SLEEP Handling
                 if (cleanResponse.isNotBlank()) {
                     // Already handled by Screen Share or JARVIS step control above
                 } else if (gateDecision.category == com.example.agent.IntentCategory.STOP || gateDecision.category == com.example.agent.IntentCategory.CANCEL) {
@@ -1232,39 +968,24 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                         actionResult = "User stopped automation"
                     )
                     com.example.agent.AutomationEventLogger.task("Automation halted by user request.")
-                    stopListening()
                     emergencyStop("User requested stop")
                     cleanResponse = "Stopped, sir."
-                    alreadySpoken = true
                 } else if (gateDecision.category == com.example.agent.IntentCategory.SLEEP) {
                     com.example.agent.TaskStateMachine.update(
                         phase = com.example.agent.TaskPhase.SLEEP,
                         lastAction = "SLEEP",
-                        actionResult = "Entering sleep mode"
+                        actionResult = "Entering standby mode"
                     )
-                    com.example.agent.AutomationEventLogger.task("Entering sleep mode.")
-                    voiceEngine.stop()
+                    com.example.agent.AutomationEventLogger.task("Entering standby mode.")
                     val app = getApplication<Application>()
                     com.example.utils.AppPreferences.setKavyaState(app, "SLEEP")
-                    cleanResponse = "Good night, sir. Going to sleep. Say 'Wake Kavya' whenever you need me."
-                    if (_autoSpeak.value) {
-                        voiceEngine.processAndSpeak(cleanResponse, enqueue = false)
-                        alreadySpoken = true
-                    }
+                    cleanResponse = "Entering standby mode. Send a message whenever you need me."
                 } else if (gateDecision.category == com.example.agent.IntentCategory.SCHEDULE) {
-                    cleanResponse = "Autonomous scheduled background automation is disabled under AI-only explicit command policy. Say or type a command whenever you want the selected AI to perform an action."
-                    if (_autoSpeak.value) {
-                        voiceEngine.processAndSpeak(cleanResponse, enqueue = false)
-                        alreadySpoken = true
-                    }
+                    cleanResponse = "Autonomous scheduled background automation is disabled under AI-only explicit command policy. Type a command whenever you want the selected AI to perform an action."
                 } else if (gateDecision.category == com.example.agent.IntentCategory.MEMORY_SAVE) {
                     val skill = com.example.skills.SkillsRegistry.findSkillForIntent(gateDecision)
                     val res = skill?.execute(gateDecision, getApplication())
                     cleanResponse = res?.outputMessage ?: "Memory saved."
-                    if (_autoSpeak.value) {
-                        voiceEngine.processAndSpeak(cleanResponse, enqueue = false)
-                        alreadySpoken = true
-                    }
                 } else if (gateDecision.category == com.example.agent.IntentCategory.MEMORY_RECALL) {
                     val pastSnippets = sessionSearchEngine.searchPastConversations(prompt)
                     val storedMems = memoryEngine.retrieveRelevantMemories(prompt)
@@ -1272,10 +993,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                         cleanResponse = "Pichli baat-cheet ke anusaar:\n" + pastSnippets.take(2).joinToString("\n") { "• ${it.formattedDate}: ${it.snippet}" }
                     } else if (storedMems.isNotEmpty()) {
                         cleanResponse = "Aapki saved preference: " + storedMems.first().content
-                    }
-                    if (cleanResponse.isNotBlank() && _autoSpeak.value) {
-                        voiceEngine.processAndSpeak(cleanResponse, enqueue = false)
-                        alreadySpoken = true
                     }
                 }
 
@@ -1315,10 +1032,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                             )
                             _commandHistory.value = listOf(historyItem) + _commandHistory.value
                         }
-                        if (dispatch.shouldSpeakDirectResponse && _autoSpeak.value && cleanResponse.isNotBlank() && !alreadySpoken) {
-                            voiceEngine.processAndSpeak(cleanResponse, enqueue = dispatch.speakEnqueue)
-                            alreadySpoken = true
-                        }
                     }
                 }
 
@@ -1354,9 +1067,7 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                     var fullResponse = ""
                     var streamErrorChunk = ""
                     val cleanResponseBuilder = StringBuilder()
-                    val sentenceBuffer = StringBuilder()
-                    var sentenceSpokenCount = 0
-                    
+
                     try {
                         aiClient.streamChat(
                             prompt = prompt, 
@@ -1370,34 +1081,19 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                                 streamErrorChunk = chunk
                             } else {
                                 fullResponse += chunk
-                                val cleanChunk = voiceEngine.cleanText(chunk)
+                                val cleanChunk = cleanAssistantResponseText(chunk)
                                 if (cleanChunk.isNotBlank()) {
                                     cleanResponseBuilder.append(cleanChunk)
-                                    sentenceBuffer.append(cleanChunk)
                                 }
                                 val liveText = cleanResponseBuilder.toString().trim()
                                 if (liveText.isNotBlank()) {
+                                    _assistantState.value = AssistantActivityState.RESPONDING
+                                    com.example.state.KavyaStateManager.updateAssistantState(AssistantActivityState.RESPONDING)
                                     _latestKavyaCaption.value = liveText
                                     _messages.value = _messages.value.map { msg ->
                                         if (msg.id == loadingMsgId) {
                                             msg.copy(text = liveText, isLoading = false)
                                         } else msg
-                                    }
-                                }
-
-                                // Streamed chunk speech synthesis: queue sentences as they complete
-                                if (_autoSpeak.value) {
-                                    val currentBuffer = sentenceBuffer.toString()
-                                    val sentenceEndIndex = currentBuffer.indexOfAny(charArrayOf('.', '?', '!', '\n', '।'))
-                                    if (sentenceEndIndex != -1 && sentenceEndIndex >= 15) {
-                                        val completeSentence = currentBuffer.substring(0, sentenceEndIndex + 1).trim()
-                                        sentenceBuffer.delete(0, sentenceEndIndex + 1)
-                                        if (completeSentence.isNotBlank()) {
-                                            val shouldEnqueue = sentenceSpokenCount > 0
-                                            voiceEngine.processAndSpeak(completeSentence, enqueue = shouldEnqueue)
-                                            sentenceSpokenCount++
-                                            alreadySpoken = true
-                                        }
                                     }
                                 }
                             }
@@ -1408,15 +1104,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                         val classified = com.example.ai.AiErrorClassifier.classifyThrowable(e)
                         streamErrorChunk = classified.toErrorPrefixString()
                         Log.w(TAG, "Streaming chat failed: ${classified.redactedLogSummary}")
-                    }
-
-                    // Flush any remaining partial sentence in sentenceBuffer
-                    if (_autoSpeak.value && sentenceBuffer.isNotBlank() && sentenceSpokenCount > 0) {
-                        val remaining = sentenceBuffer.toString().trim()
-                        if (remaining.isNotBlank()) {
-                            voiceEngine.processAndSpeak(remaining, enqueue = true)
-                            sentenceBuffer.setLength(0)
-                        }
                     }
 
                     // If streaming failed or was empty, fallback to non-streaming chat only if not a non-retryable auth/key/quota failure
@@ -1506,7 +1193,7 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    val extractedClean = voiceEngine.cleanText(fullResponse)
+                    val extractedClean = cleanAssistantResponseText(fullResponse)
                     cleanResponse = if (extractedClean.isNotBlank()) extractedClean else cleanResponseBuilder.toString().ifBlank { fullResponse }
                     if (isJarvisScreenExplain && cleanResponse.isNotBlank() && !cleanResponse.startsWith("Error:")) {
                         val bulletLines = cleanResponse.lines()
@@ -1520,12 +1207,6 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                             details = cleanResponse,
                             confidence = 0.95f
                         )
-                    }
-
-                    // Auto-speak the AI response if enabled and not already spoken during streaming
-                    if (_autoSpeak.value && cleanResponse.isNotBlank() && !alreadySpoken) {
-                        voiceEngine.processAndSpeak(cleanResponse, enqueue = false)
-                        alreadySpoken = true
                     }
                 }
                 
@@ -1585,8 +1266,8 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
                     commandPipeline.markIdle()
                     _isProcessing.value = false
                     _agentActionStatus.value = null
-                    _voiceState.value = VoiceState.IDLE
-                    com.example.state.KavyaStateManager.updateVoiceState(VoiceState.IDLE)
+                    _assistantState.value = AssistantActivityState.IDLE
+                    com.example.state.KavyaStateManager.updateAssistantState(AssistantActivityState.IDLE)
                     proactiveController.onKavyaTurnFinished(cleanResponse)
                     val next = queuedPrompt
                     queuedPrompt = null
@@ -1617,19 +1298,9 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun speakMessage(text: String) {
-        voiceEngine.processAndSpeak(text)
-    }
-
-    fun stopSpeaking() {
-        voiceEngine.stop()
-    }
-
     override fun onCleared() {
         super.onCleared()
         commandPipeline.cancelAllActiveWork()
-        voiceEngine.stop()
-        voiceEngine.shutdown()
         proactiveController.shutdown()
         memoryEngine.shutdown()
         commandRouter.shutdown()

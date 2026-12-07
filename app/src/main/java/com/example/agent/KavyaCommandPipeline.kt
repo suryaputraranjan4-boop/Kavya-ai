@@ -45,8 +45,6 @@ data class PipelineDispatchResult(
     val actionType: String? = null,
     val actionParam: String? = null,
     val recordCommandHistory: Boolean = false,
-    val shouldSpeakDirectResponse: Boolean = false,
-    val speakEnqueue: Boolean = false,
     val isFastChat: Boolean = false,
     val apiContextStr: String = "",
     val isJarvisScreenExplain: Boolean = false
@@ -137,9 +135,7 @@ class KavyaCommandPipeline(
                     handled = true,
                     directResponse = text,
                     actionType = "VISION_STUDIO",
-                    actionParam = vizDecision.primaryTech.wireId,
-                    shouldSpeakDirectResponse = true,
-                    speakEnqueue = false
+                    actionParam = vizDecision.primaryTech.wireId
                 )
             }
 
@@ -181,9 +177,7 @@ class KavyaCommandPipeline(
                     directResponse = outcome.finalMessage,
                     actionType = if (outcome.success) "CEO_ORCHESTRATED" else outcome.failureCode,
                     actionParam = "steps=${outcome.stepsExecuted}, verified=${outcome.verifiedSteps}",
-                    recordCommandHistory = true,
-                    shouldSpeakDirectResponse = true,
-                    speakEnqueue = false
+                    recordCommandHistory = true
                 )
             }
 
@@ -198,9 +192,7 @@ class KavyaCommandPipeline(
                 if (memoryExtraction.detected && memoryExtraction.confirmationText.isNotBlank()) {
                     return PipelineDispatchResult(
                         handled = true,
-                        directResponse = memoryExtraction.confirmationText,
-                        shouldSpeakDirectResponse = true,
-                        speakEnqueue = true
+                        directResponse = memoryExtraction.confirmationText
                     )
                 }
 
@@ -208,9 +200,7 @@ class KavyaCommandPipeline(
                 if (recallAnswer != null) {
                     return PipelineDispatchResult(
                         handled = true,
-                        directResponse = recallAnswer,
-                        shouldSpeakDirectResponse = true,
-                        speakEnqueue = true
+                        directResponse = recallAnswer
                     )
                 }
 
@@ -218,9 +208,7 @@ class KavyaCommandPipeline(
                 if (memoryToolResponse != null) {
                     return PipelineDispatchResult(
                         handled = true,
-                        directResponse = memoryToolResponse,
-                        shouldSpeakDirectResponse = true,
-                        speakEnqueue = true
+                        directResponse = memoryToolResponse
                     )
                 }
             }

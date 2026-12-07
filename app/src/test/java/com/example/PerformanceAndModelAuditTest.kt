@@ -203,7 +203,7 @@ class PerformanceAndModelAuditTest {
     fun testGeminiModelsStrictly35LiteAndAboveAndOpenRouterVisionSlugValid() {
         assertEquals("gemini-3.5-flash-lite", GeminiModelRegistry.DEFAULT_AGENT_MODEL)
         assertEquals("gemini-3.5-pro", GeminiModelRegistry.PRO_REASONING_MODEL)
-        assertEquals("gemini-3.5-flash", GeminiModelRegistry.SECONDARY_TTS_MODEL)
+        assertEquals("gemini-3.5-flash", GeminiModelRegistry.FLASH_CHAT_MODEL)
 
         assertTrue(GeminiModelRegistry.CHAT_MODEL_TIERS.isNotEmpty())
         GeminiModelRegistry.CHAT_MODEL_TIERS.forEach { tier ->

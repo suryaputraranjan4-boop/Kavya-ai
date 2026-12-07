@@ -11,8 +11,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -46,7 +44,6 @@ import com.example.ui.components.ChatBar
 import com.example.ui.components.GlassCard
 import com.example.ui.components.ScreenShareSheet
 import com.example.ui.components.StatusBadge
-import com.example.ui.components.VoiceState
 import com.example.ui.components.glassPanel
 import com.example.ui.theme.*
 import com.example.utils.InstalledApp
@@ -67,7 +64,6 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
     val allChats by viewModel.allChats.collectAsState(initial = emptyList())
     val currentChatId by viewModel.currentChatId.collectAsState()
     val isScreenSharing by viewModel.isScreenSharing.collectAsState()
-    val voiceState by viewModel.voiceState.collectAsState()
     val orchestrationState by viewModel.orchestrationState.collectAsState()
     val agentActionStatus by viewModel.agentActionStatus.collectAsState()
     val pendingConfirmation by viewModel.pendingConfirmation.collectAsState()
@@ -79,7 +75,6 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
     var showLiveCameraModal by remember { mutableStateOf(false) }
     var showDocScannerModal by remember { mutableStateOf(false) }
     var initialScannedBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var showVoiceNoteModal by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
 
     // Option 1: Camera Photo Analysis
@@ -111,16 +106,6 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
             showLiveCameraModal = true
         } else {
             Toast.makeText(context, "Camera permission required for Live Camera Vision", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val voiceNotePermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted: Boolean ->
-        if (isGranted) {
-            showVoiceNoteModal = true
-        } else {
-            Toast.makeText(context, "Microphone permission required to record voice messages", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -251,11 +236,6 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
         }
     }
 
-    val micEngineState by com.example.voice.KavyaMicrophoneEngine.engineState.collectAsState()
-    val isMicListening = micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_STARTING ||
-            micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_ACTIVE ||
-            micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_SLEEPING
-
     val currentChatTitle = allChats.find { it.id == currentChatId }?.title ?: "Conversation"
 
     Scaffold(
@@ -338,18 +318,6 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Record Voice Message", color = TextPrimary) },
-                            leadingIcon = { Icon(Icons.Default.Mic, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                menuExpanded = false
-                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                    showVoiceNoteModal = true
-                                } else {
-                                    voiceNotePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                            }
-                        )
-                        DropdownMenuItem(
                             text = { Text("Delete Conversation", color = Error) },
                             leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = Error, modifier = Modifier.size(18.dp)) },
                             onClick = {
@@ -368,14 +336,6 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
             ChatBar(
                 onSend = { viewModel.sendMessage(it) },
                 onPlusClick = { showAttachmentPopup = !showAttachmentPopup },
-                onMicClick = {
-                    if (isMicListening) {
-                        viewModel.stopListening()
-                    } else {
-                        viewModel.startListening()
-                    }
-                },
-                isMicListening = isMicListening,
                 modifier = Modifier
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .navigationBarsPadding()
@@ -511,8 +471,6 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
                 items(messages.reversed(), key = { it.id }) { msg ->
                     MessageBubble(
                         message = msg,
-                        onSpeak = { viewModel.speakMessage(it) },
-                        onStopSpeak = { viewModel.stopSpeaking() },
                         onSelectCandidate = { app, orig -> viewModel.selectCandidateApp(app, orig) }
                     )
                 }
@@ -661,7 +619,7 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Row 3: Live Camera Vision & Voice Message Note
+                        // Row 3: Live Camera Vision
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly
@@ -676,19 +634,6 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
                                         showLiveCameraModal = true
                                     } else {
                                         liveCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                    }
-                                }
-                            )
-                            AttachmentOptionItem(
-                                icon = Icons.Default.Mic,
-                                label = "Voice Note",
-                                accentColor = SuccessGreen,
-                                onClick = {
-                                    showAttachmentPopup = false
-                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                        showVoiceNoteModal = true
-                                    } else {
-                                        voiceNotePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }
                                 }
                             )
@@ -735,15 +680,6 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
                 },
                 onExportAndAnalyzePdf = { pdfFile, fileName ->
                     viewModel.analyzePdf(pdfFile, fileName)
-                }
-            )
-        }
-
-        if (showVoiceNoteModal) {
-            com.example.ui.components.VoiceMessageRecorderModal(
-                onDismiss = { showVoiceNoteModal = false },
-                onSendVoiceMessage = { wavFile, durationSec, pcmBytes ->
-                    viewModel.sendVoiceMessage(wavFile, durationSec, pcmBytes)
                 }
             )
         }
@@ -805,8 +741,6 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
 @Composable
 fun MessageBubble(
     message: ChatMessage,
-    onSpeak: (String) -> Unit,
-    onStopSpeak: () -> Unit,
     onSelectCandidate: (InstalledApp, String) -> Unit
 ) {
     val isUser = message.isUser
@@ -819,7 +753,6 @@ fun MessageBubble(
         RoundedCornerShape(20.dp, 20.dp, 20.dp, 4.dp)
     }
 
-    var isSpeaking by remember { mutableStateOf(false) }
     var showDiagnosticDetails by remember { mutableStateOf(false) }
 
     Column(
@@ -879,20 +812,8 @@ fun MessageBubble(
                         )
                     }
                 } else {
-                    val voiceTagMatch = remember(message.text) {
-                        Regex("^\\[VOICE_MESSAGE:([^|]+)\\|([^\\]]+)\\]\\n?").find(message.text)
-                    }
-                    val displayMessageText = if (voiceTagMatch != null) {
-                        message.text.removePrefix(voiceTagMatch.value).trim()
-                    } else {
-                        message.text
-                    }
-
-                    if (voiceTagMatch != null) {
-                        com.example.ui.components.VoiceNotePlayerBar(
-                            audioFilePath = voiceTagMatch.groupValues[1],
-                            durationLabel = voiceTagMatch.groupValues[2]
-                        )
+                    val displayMessageText = remember(message.text) {
+                        message.text.replace(Regex("^\\[VOICE_MESSAGE:[^\\]]+\\]\\n?"), "").trim()
                     }
 
                     Text(
@@ -1006,32 +927,6 @@ fun MessageBubble(
                                     Text("• Package: ${diag.packageName}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextSecondary))
                                     Text("• Intent: ${diag.launchIntent}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextSecondary))
                                 }
-                            }
-                        }
-                    }
-
-                    // Voice Speaker
-                    if (!isUser && !isError) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            IconButton(
-                                onClick = {
-                                    if (isSpeaking) {
-                                        onStopSpeak()
-                                        isSpeaking = false
-                                    } else {
-                                        onSpeak(message.text)
-                                        isSpeaking = true
-                                    }
-                                },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isSpeaking) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                    contentDescription = "Speak message",
-                                    tint = PrimaryLight.copy(alpha = 0.8f),
-                                    modifier = Modifier.size(16.dp)
-                                )
                             }
                         }
                     }

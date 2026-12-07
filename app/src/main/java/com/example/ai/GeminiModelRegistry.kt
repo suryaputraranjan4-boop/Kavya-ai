@@ -10,28 +10,16 @@ package com.example.ai
  */
 object GeminiModelRegistry {
     const val DEFAULT_AGENT_MODEL = "gemini-3.5-flash-lite"
+    const val FLASH_CHAT_MODEL = "gemini-3.5-flash"
     const val PRO_REASONING_MODEL = "gemini-3.5-pro"
 
     // Vision / Screen Understanding / Multimodal Tasks
     const val VISION_ANALYZER_MODEL = DEFAULT_AGENT_MODEL
 
-    // Live bidirectional streaming model
-    const val LIVE_STREAM_MODEL = DEFAULT_AGENT_MODEL
-    const val LIVE_NATIVE_AUDIO_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
-
-    // Native Audio / Text-to-Speech (TTS)
-    const val PRIMARY_TTS_MODEL = DEFAULT_AGENT_MODEL
-    const val SECONDARY_TTS_MODEL = "gemini-3.5-flash"
-
-    val AUDIO_MODEL_TIERS = listOf(
-        PRIMARY_TTS_MODEL,
-        SECONDARY_TTS_MODEL
-    )
-
     // Ordered fallback tiers for chat & agent generation
     val CHAT_MODEL_TIERS = listOf(
         DEFAULT_AGENT_MODEL,
-        SECONDARY_TTS_MODEL,
+        FLASH_CHAT_MODEL,
         PRO_REASONING_MODEL
     )
 

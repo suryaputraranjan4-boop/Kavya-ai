@@ -11,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Accessibility
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.*
@@ -42,7 +41,6 @@ import com.google.accompanist.permissions.rememberMultiplePermissionsState
 fun PermissionsScreen(navController: NavController, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var notifGranted by remember { mutableStateOf(AppPreferences.hasNotificationPermission(context)) }
-    var micGranted by remember { mutableStateOf(PermissionsManager.hasRecordAudioPermission(context)) }
     var accessibilityGranted by remember { mutableStateOf(PermissionsManager.isAccessibilityServiceEnabled(context, KavyaAccessibilityService::class.java)) }
     var overlayGranted by remember { mutableStateOf(PermissionsManager.canDrawOverlays(context)) }
     var usageStatsGranted by remember { mutableStateOf(PermissionsManager.hasUsageStatsPermission(context)) }
@@ -50,7 +48,6 @@ fun PermissionsScreen(navController: NavController, modifier: Modifier = Modifie
 
     fun refreshAll() {
         notifGranted = AppPreferences.hasNotificationPermission(context)
-        micGranted = PermissionsManager.hasRecordAudioPermission(context)
         accessibilityGranted = PermissionsManager.isAccessibilityServiceEnabled(context, KavyaAccessibilityService::class.java)
         overlayGranted = PermissionsManager.canDrawOverlays(context)
         usageStatsGranted = PermissionsManager.hasUsageStatsPermission(context)
@@ -62,7 +59,7 @@ fun PermissionsScreen(navController: NavController, modifier: Modifier = Modifie
     }
 
     val permissionsToRequest = remember {
-        val list = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        val list = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             list.add(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -82,21 +79,11 @@ fun PermissionsScreen(navController: NavController, modifier: Modifier = Modifie
         ) {
             item {
                 Text(
-                    text = "System Access for Voice, Screen Perception & In-App Assistance",
+                    text = "System Access for Screen Perception & In-App Assistance",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-            }
-
-            item {
-                PermissionGlassCard(
-                    icon = Icons.Default.Mic,
-                    title = "Microphone & Voice Input",
-                    description = "Required for hands-free voice commands, continuous listening, and Chatterbox Hindi speech coordination.",
-                    isGranted = micGranted,
-                    onClick = { permissionState.launchMultiplePermissionRequest() }
-                )
             }
 
             item {
@@ -115,7 +102,13 @@ fun PermissionsScreen(navController: NavController, modifier: Modifier = Modifie
                     title = "Background Alerts & Status",
                     description = "Displays live companion status, ongoing task progress, and scheduled reminder alerts.",
                     isGranted = notifGranted,
-                    onClick = { permissionState.launchMultiplePermissionRequest() }
+                    onClick = {
+                        if (permissionsToRequest.isNotEmpty()) {
+                            permissionState.launchMultiplePermissionRequest()
+                        } else {
+                            PermissionsManager.openAppSettings(context)
+                        }
+                    }
                 )
             }
 

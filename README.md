@@ -1,6 +1,6 @@
 # Kavya — Autonomous Android AI Assistant
 
-Kavya is an intelligent, autonomous on-device and cloud-powered AI assistant for Android. It combines real-time vision perception, natural voice conversation, multi-provider reasoning (Gemini, OpenRouter, Hugging Face), and real Android Accessibility gesture automation to interact with installed applications and perform complex tasks autonomously.
+Kavya is an intelligent, autonomous on-device and cloud-powered AI assistant for Android. It combines real-time vision perception, natural text conversation, multi-provider reasoning (Gemini, OpenRouter, Hugging Face), and real Android Accessibility gesture automation to interact with installed applications and perform complex tasks autonomously.
 
 ---
 
@@ -22,7 +22,7 @@ Kavya is an intelligent, autonomous on-device and cloud-powered AI assistant for
       │ ────────────────────── │  │ ───────────────── │  │ ──────────────────────── │
       │ • Gemini 3.8 Flash / 3.1 Pro Preview │  │ • LiteRT-LM       │  │ • ScreenCaptureService   │
       │ • OpenRouter           │  │ • MediaPipe Task  │  │ • VisionPipeline         │
-      │ • Hugging Face         │  │ • GGUF (llama.cpp native runtime; arm64-v8a build) │  │ • GeminiAudioPlayer      │
+      │ • Hugging Face         │  │ • GGUF (llama.cpp native runtime; arm64-v8a build) │  │ • JarvisOverlayService   │
       └────────────────────────┘  └───────────────────┘  └──────────────────────────┘
                                              │
                         ┌────────────────────▼─────────────────────────────────────┐
@@ -46,9 +46,6 @@ Kavya is an intelligent, autonomous on-device and cloud-powered AI assistant for
 3. **Autonomous Touch & Computer Use (`com.example.services`)**:
    - `KavyaAccessibilityService`: Real Android Accessibility service providing node inspection and gesture dispatch.
    - `PrecisionComputerUseEngine`: Direct coordinate calculation and path dispatch via Android `AccessibilityService.dispatchGesture()`. Never uses simulated or fake taps.
-
-4. **Voice & Audio Pipeline (`com.example.ai`)**:
-   - `GeminiAudioPlayer`: Direct PCM/WAV speech playback with automatic temporary file cleanup and audio queue management.
 
 ---
 
@@ -131,7 +128,6 @@ The repository includes GitHub Actions workflows configured with strict security
 
 ## Required Android Permissions
 
-- `android.permission.RECORD_AUDIO`: Voice input capturing.
 - `android.permission.FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_MEDIA_PROJECTION`: Screen capture perception.
 - `android.permission.SYSTEM_ALERT_WINDOW`: Floating assistant overlay UI.
 - `android.permission.BIND_ACCESSIBILITY_SERVICE`: System-wide touch automation and screen reading.

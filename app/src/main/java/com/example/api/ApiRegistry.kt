@@ -77,25 +77,6 @@ class ApiRegistry {
             fallbackGroupId = "github-core",
             description = "Real GitHub repository discovery and search API."
         )
-        val hfSpeech = ApiMetadata(
-            apiId = "hf-whisper",
-            name = "HuggingFace Whisper Speech Recognition",
-            category = ApiCategory.UTILITY,
-            subcategory = ApiSubcategory.TRANSCRIPTION,
-            capabilities = listOf(ApiCapability.ANALYZE),
-            tags = listOf("speech", "audio", "transcription", "whisper"),
-            endpoint = "https://router.huggingface.co/hf-inference/models/openai/whisper-large-v3",
-            method = HttpMethod.POST,
-            authType = AuthType.BEARER_TOKEN,
-            requiredParams = listOf(
-                ApiParameter("inputs", "audio", true, "Audio file to transcribe")
-            ),
-            optionalParams = emptyList(),
-            isFree = false,
-            priority = ApiPriority.P1_FREQUENT,
-            fallbackGroupId = "hf-models",
-            description = "Hosted speech recognition; requires an inference token and provider availability."
-        )
         val hfVision = ApiMetadata(
             apiId = "hf-vit",
             name = "HuggingFace Vision Transformer",
@@ -118,7 +99,6 @@ class ApiRegistry {
         _apis[openMeteo.apiId] = openMeteo
         _apis[frankfurter.apiId] = frankfurter
         _apis[githubApi.apiId] = githubApi
-        _apis[hfSpeech.apiId] = hfSpeech
         _apis[hfVision.apiId] = hfVision
         _apiFlow.value = _apis.values.toList()
     }

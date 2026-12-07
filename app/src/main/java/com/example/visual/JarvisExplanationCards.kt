@@ -42,7 +42,6 @@ fun JarvisCardFrame(
     modifier: Modifier = Modifier,
     confidence: Float = 0.95f,
     copyPayload: String = "",
-    onReadAloud: ((String) -> Unit)? = null,
     onClose: (() -> Unit)? = null,
     onMinimize: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
@@ -116,20 +115,6 @@ fun JarvisCardFrame(
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
-                    }
-
-                    if (onReadAloud != null && copyPayload.isNotBlank()) {
-                        IconButton(
-                            onClick = { onReadAloud(copyPayload) },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.VolumeUp,
-                                contentDescription = "Read aloud",
-                                tint = theme.primaryColor,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
                     }
 
                     if (copyPayload.isNotBlank()) {
@@ -216,7 +201,6 @@ fun JarvisSummaryCardView(
             append(card.summary)
             if (card.bullets.isNotEmpty()) append("\n• " + card.bullets.joinToString("\n• "))
         },
-        onReadAloud = JarvisGuidanceEngine.externalSpeakCallback,
         modifier = modifier,
         onClose = onClose
     ) {
@@ -281,7 +265,6 @@ fun JarvisDetailTypewriterCardView(
         theme = theme,
         confidence = card.confidence,
         copyPayload = fullText,
-        onReadAloud = JarvisGuidanceEngine.externalSpeakCallback,
         modifier = modifier,
         onClose = onClose
     ) {
@@ -418,7 +401,6 @@ fun JarvisCanvasGraphCardView(
         theme = theme,
         confidence = card.confidence,
         copyPayload = graphData.labels.zip(graphData.values).joinToString(", ") { "${it.first}: ${it.second.toInt()}${graphData.unit}" },
-        onReadAloud = JarvisGuidanceEngine.externalSpeakCallback,
         modifier = modifier,
         onClose = onClose
     ) {
@@ -654,7 +636,6 @@ fun Jarvis3DViewerCardView(
         theme = theme,
         confidence = card.confidence,
         copyPayload = "${card.title}: ${card.summary}",
-        onReadAloud = JarvisGuidanceEngine.externalSpeakCallback,
         modifier = modifier,
         onClose = onClose
     ) {
@@ -776,7 +757,6 @@ fun JarvisFlowchartCardView(
         theme = theme,
         confidence = card.confidence,
         copyPayload = "${card.title}: ${nodes.joinToString(" -> ") { it.label }}",
-        onReadAloud = JarvisGuidanceEngine.externalSpeakCallback,
         modifier = modifier,
         onClose = onClose
     ) {

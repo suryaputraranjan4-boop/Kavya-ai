@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ScreenShare
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -260,7 +259,7 @@ fun ScreenShareSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Unified JARVIS Live Overlay & Voice-First Explanation Level Status (Phases 4 & 5)
+            // Unified JARVIS Live Overlay & Explanation Level Status
             val activeUnifiedLevel by com.example.visual.JarvisOverlayController.activeExplanationLevel.collectAsState()
             val overlayRunning by com.example.visual.JarvisOverlayController.isOverlayRunning.collectAsState()
             Surface(
@@ -289,7 +288,7 @@ fun ScreenShareSheet(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "When Screen Share is active, the JARVIS Live Overlay automatically appears over all apps. Ask by voice in Hindi, Hinglish, or English—JARVIS automatically selects Basic, Standard, or Advanced depth and guides you step by step.",
+                        text = "When Screen Share is active, the JARVIS Live Overlay automatically appears over all apps. Ask in chat or tap the floating orb—JARVIS automatically selects Basic, Standard, or Advanced depth and guides you step by step.",
                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary, fontSize = 11.5.sp)
                     )
                 }
@@ -461,9 +460,9 @@ fun ScreenShareSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Voice-First JARVIS Command Guide (Phase 5)
+            // JARVIS Screen Share Command Guide
             Text(
-                text = "Voice-First JARVIS Commands (Hindi / Hinglish / English):",
+                text = "JARVIS Screen Share Commands (Hindi / Hinglish / English):",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, color = TextSecondary)
             )
             Spacer(modifier = Modifier.height(8.dp))

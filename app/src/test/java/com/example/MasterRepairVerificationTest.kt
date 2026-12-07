@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
-import com.example.agent.VoiceActivityDetector
 import com.example.ai.offline.DeviceResourceProfile
 import com.example.ai.offline.GemmaModelFormat
 import com.example.ai.offline.GemmaModelManager
@@ -14,8 +13,6 @@ import com.example.ai.offline.OfflineArtifactSpec
 import com.example.ai.offline.ResolvedRemoteFileMetadata
 import com.example.ai.offline.SmartVisionRouter
 import com.example.ai.offline.VisionTaskType
-import com.example.services.KavyaAssistantInteractionService
-import com.example.utils.SpeechSanitizer
 import com.example.visual.JarvisGuidanceEngine
 import com.example.visual.ScreenSharePresentationLevel
 import com.example.visual.VisionPipeline
@@ -30,13 +27,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [33])
 class MasterRepairVerificationTest {
 
     private lateinit var context: Context
@@ -259,49 +254,5 @@ class MasterRepairVerificationTest {
         assertEquals(2, meaningfulChanges)
 
         VisionPipeline.onMeaningfulScreenChange = null
-    }
-
-    @Test
-    fun vadAndSpeechSanitizerRejectSilenceAndHallucinations() {
-        val vad = VoiceActivityDetector()
-        var speechEnded = false
-        vad.onSpeechEnd = { speechEnded = true }
-
-        // Pure silence (all zeros) for 1 second should never trigger speech end and score 0 confidence
-        val silencePcm = ByteArray(16000 * 2)
-        assertEquals(0f, vad.computeUtteranceConfidence(silencePcm), 0.001f)
-
-        var fakeNow = 1000L
-        vad.timeProvider = { fakeNow }
-        val silenceFrame = ByteArray(2048)
-        repeat(20) {
-            vad.processFrame(silenceFrame, silenceFrame.size)
-            fakeNow += 64L
-        }
-        assertFalse(speechEnded)
-
-        // Low-level synthetic hum (RMS ~100) must also have 0 acoustic confidence
-        val humPcm = ByteArray(16000 * 2)
-        val bb = ByteBuffer.wrap(humPcm).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until 16000) {
-            val sample = (kotlin.math.sin(i * 0.05) * 100.0).toInt().toShort()
-            bb.putShort(sample)
-        }
-        assertEquals(0f, vad.computeUtteranceConfidence(humPcm), 0.001f)
-
-        // SpeechSanitizer rejects neural STT silence hallucinations & low-confidence phantom phrases
-        assertEquals("", SpeechSanitizer.sanitize("Thanks for watching."))
-        assertEquals("", SpeechSanitizer.sanitize("No intelligible human speech"))
-        assertEquals("", SpeechSanitizer.sanitize("[silence] <noise>"))
-        assertFalse(SpeechSanitizer.isValidCommandTranscript("Thank you", confidence = 0.45f))
-        assertFalse(SpeechSanitizer.isValidCommandTranscript("Okay", confidence = 0.40f))
-        assertTrue(SpeechSanitizer.isValidCommandTranscript("Explain this screen", confidence = 0.85f))
-        assertTrue(SpeechSanitizer.isValidCommandTranscript("YouTube kholo", confidence = 0.80f))
-    }
-
-    @Test
-    fun defaultAssistantSetupIntentIsCreatedSafely() {
-        val setupIntent = KavyaAssistantInteractionService.createDefaultAssistantSetupIntent(context)
-        assertNotNull(setupIntent)
     }
 }

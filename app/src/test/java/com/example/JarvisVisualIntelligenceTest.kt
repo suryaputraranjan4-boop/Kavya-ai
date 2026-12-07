@@ -513,10 +513,10 @@ class JarvisVisualIntelligenceTest {
     }
 
     // -------------------------------------------------------------------------
-    // TEST 14: Floating Orb Honest Attachment, Mic Mute Sync & Screen Share Safety
+    // TEST 14: Floating Orb Honest Attachment, Assistant State Sync & Screen Share Safety
     // -------------------------------------------------------------------------
     @Test
-    fun testFloatingOrbAttachmentTruthfulnessMicSyncAndScreenShareContinuity() {
+    fun testFloatingOrbAttachmentTruthfulnessAssistantSyncAndScreenShareContinuity() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         JarvisOverlayController.stopOverlay(context)
 
@@ -533,38 +533,34 @@ class JarvisVisualIntelligenceTest {
         assertEquals(OverlayAttachmentState.ATTACHED_VISIBLE, JarvisOverlayController.attachmentState.value)
         assertNull(JarvisOverlayController.lastOverlayError.value)
 
-        // Microphone state sync (including MIC_MUTED)
-        JarvisOverlayController.syncWithMicrophoneState(
-            micState = com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_ACTIVE,
-            voiceState = com.example.ui.components.VoiceState.IDLE,
+        // Assistant activity state sync (THINKING -> IDLE)
+        JarvisOverlayController.syncWithAssistantState(
+            assistantState = com.example.ui.components.AssistantActivityState.THINKING,
             isScreenSharingActive = false
         )
-        assertEquals(JarvisOrbState.LISTENING, JarvisOverlayController.orbState.value)
+        assertEquals(JarvisOrbState.THINKING, JarvisOverlayController.orbState.value)
 
-        // When mic is muted while screen share is off, Orb settles to IDLE rather than staying stuck in LISTENING
-        JarvisOverlayController.syncWithMicrophoneState(
-            micState = com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_MUTED,
-            voiceState = com.example.ui.components.VoiceState.IDLE,
+        // When idle while screen share is off, Orb settles to IDLE
+        JarvisOverlayController.syncWithAssistantState(
+            assistantState = com.example.ui.components.AssistantActivityState.IDLE,
             isScreenSharingActive = false
         )
         assertEquals(JarvisOrbState.IDLE, JarvisOverlayController.orbState.value)
 
-        // When screen share is active and mic is muted, Orb stays SCREEN_SHARE_ACTIVE and remains attached
-        JarvisOverlayController.syncWithMicrophoneState(
-            micState = com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_MUTED,
-            voiceState = com.example.ui.components.VoiceState.IDLE,
+        // When screen share is active and assistant is idle, Orb stays SCREEN_SHARE_ACTIVE and remains attached
+        JarvisOverlayController.syncWithAssistantState(
+            assistantState = com.example.ui.components.AssistantActivityState.IDLE,
             isScreenSharingActive = true
         )
         assertEquals(JarvisOrbState.SCREEN_SHARE_ACTIVE, JarvisOverlayController.orbState.value)
         assertTrue(JarvisOverlayController.isOverlayRunning.value)
 
-        // Frame-level Active updates must not clobber LISTENING/SPEAKING or detach the overlay
-        JarvisOverlayController.syncWithMicrophoneState(
-            micState = com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_SPEECH_DETECTED,
-            voiceState = com.example.ui.components.VoiceState.IDLE,
+        // Frame-level Active updates must not clobber THINKING or detach the overlay
+        JarvisOverlayController.syncWithAssistantState(
+            assistantState = com.example.ui.components.AssistantActivityState.THINKING,
             isScreenSharingActive = true
         )
-        assertEquals(JarvisOrbState.LISTENING, JarvisOverlayController.orbState.value)
+        assertEquals(JarvisOrbState.THINKING, JarvisOverlayController.orbState.value)
         JarvisOverlayController.syncWithUnifiedSessionState(
             com.example.services.ScreenShareManager.UnifiedJarvisSessionState.Active(
                 width = 1080,
@@ -572,12 +568,10 @@ class JarvisVisualIntelligenceTest {
                 sessionId = "test-session"
             )
         )
-        assertEquals(JarvisOrbState.LISTENING, JarvisOverlayController.orbState.value)
+        assertEquals(JarvisOrbState.THINKING, JarvisOverlayController.orbState.value)
         assertTrue(JarvisOverlayController.isOverlayRunning.value)
 
-        // Amplitude clamping & Expand/Minimize transitions
-        JarvisOverlayController.setAudioAmplitude(1.8f)
-        assertEquals(1.0f, JarvisOverlayController.audioAmplitude.value, 0.001f)
+        // Expand/Minimize transitions
         JarvisOverlayController.setOrbExpanded(true)
         assertTrue(JarvisOverlayController.isOrbExpanded.value)
         JarvisOverlayController.setOrbMinimized(true)

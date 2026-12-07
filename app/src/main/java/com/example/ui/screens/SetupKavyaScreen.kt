@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.example.ui.components.GlassCard
-import com.example.ui.components.KavyaVoiceOrb
+import com.example.ui.components.KavyaAssistantOrb
 import com.example.ui.theme.*
 import com.example.utils.AppPreferences
 import kotlinx.coroutines.launch
@@ -119,8 +119,8 @@ fun SetupKavyaScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Box(modifier = Modifier.size(86.dp), contentAlignment = Alignment.Center) {
-                        KavyaVoiceOrb(
-                            state = com.example.ui.components.VoiceState.IDLE,
+                        KavyaAssistantOrb(
+                            state = com.example.ui.components.AssistantActivityState.IDLE,
                             onClick = {},
                             modifier = Modifier.fillMaxSize()
                         )

@@ -88,7 +88,7 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
     val permissionState = rememberMultiplePermissionsState(permissionsToRequest)
     val canStart = accessibilityGranted && (permissionsToRequest.isEmpty() || permissionState.allPermissionsGranted)
     
-    val voiceState by viewModel.voiceState.collectAsState()
+    val assistantState by viewModel.assistantState.collectAsState()
     val emotionState by viewModel.emotionState.collectAsState()
     val globalState by com.example.state.KavyaStateManager.state.collectAsState()
     var showScreenShareSheet by remember { mutableStateOf(false) }
@@ -101,14 +101,12 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
     val agentActionStatus by viewModel.agentActionStatus.collectAsState()
     val orchestrationState by viewModel.orchestrationState.collectAsState()
     val isOfflineMode by viewModel.isOfflineMode.collectAsState()
-    val micEngineState by com.example.voice.KavyaMicrophoneEngine.engineState.collectAsState()
-    val micAmplitude by com.example.voice.KavyaMicrophoneEngine.amplitude.collectAsState()
     val guidanceState by com.example.visual.JarvisGuidanceEngine.guidanceState.collectAsState()
     val activeExplanation by com.example.visual.JarvisGuidanceEngine.activeExplanation.collectAsState()
-    val voiceConsentTs by com.example.services.ScreenShareManager.voiceConsentRequestTimestamp.collectAsState()
+    val commandConsentTs by com.example.services.ScreenShareManager.commandConsentRequestTimestamp.collectAsState()
 
-    LaunchedEffect(voiceConsentTs) {
-        if (voiceConsentTs > 0L && !com.example.services.ScreenShareManager.isScreenSharingActive) {
+    LaunchedEffect(commandConsentTs) {
+        if (commandConsentTs > 0L && !com.example.services.ScreenShareManager.isScreenSharingActive) {
             showScreenShareSheet = true
         }
     }
@@ -295,7 +293,7 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
 
         // CENTER: 2D Holographic Kavya
         HolographicKavya(
-            voiceState = voiceState,
+            assistantState = assistantState,
             emotionState = emotionState,
             modifier = Modifier.fillMaxSize()
         )
@@ -461,29 +459,15 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
                         }
                     }
                 }
-                KavyaVoiceOrb(
-                    state = voiceState,
-                    onClick = {
-                        when (micEngineState) {
-                            com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_OFF,
-                            com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_ERROR -> {
-                                com.example.voice.KavyaMicrophoneEngine.startService(context)
-                            }
-                            com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_MUTED -> {
-                                com.example.voice.KavyaMicrophoneEngine.setMuted(context, false)
-                            }
-                            else -> {
-                                com.example.voice.KavyaMicrophoneEngine.stopService(context)
-                            }
-                        }
-                    },
-                    baseSize = 72.dp,
-                    amplitude = micAmplitude
+                KavyaAssistantOrb(
+                    state = assistantState,
+                    onClick = { navController.navigate("chat") },
+                    baseSize = 72.dp
                 )
                 
                 Spacer(modifier = Modifier.height(16.dp))
                 
-                // Dynamic, event-driven status text from current task and microphone state
+                // Dynamic, event-driven status text from current task and assistant state
                 val statusText: String? = when {
                     agentActionStatus != null -> agentActionStatus
                     globalState.taskState == com.example.state.TaskState.OPENING_APP -> globalState.taskStateDetail ?: "App open ho raha hai..."
@@ -496,14 +480,9 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
                     globalState.taskState == com.example.state.TaskState.COMPLETED -> "Task complete ho gaya."
                     globalState.taskState == com.example.state.TaskState.STOPPED -> "Action rok diya gaya hai."
                     globalState.taskState == com.example.state.TaskState.FAILED -> globalState.taskStateDetail ?: "Task pura nahi ho paya."
-                    voiceState == VoiceState.THINKING || voiceState == VoiceState.UNDERSTANDING -> "Request analyze ho rahi hai..."
-                    voiceState == VoiceState.SPEAKING -> "Kavya bol rahi hai..."
-                    micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_STARTING -> "Starting microphone..."
-                    micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_SLEEPING -> "Sleep Mode • Say 'Hey Kavya' to Wake"
-                    micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_MUTED -> "Mic Muted • Tap Orb or Unmute"
-                    micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_ACTIVE -> "Mic Active • Say 'Hey Kavya'"
-                    micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_OFF -> "Mic Off • Tap to Start"
-                    micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_ERROR -> "Microphone unavailable"
+                    assistantState == AssistantActivityState.THINKING || assistantState == AssistantActivityState.UNDERSTANDING -> "Request analyze ho rahi hai..."
+                    assistantState == AssistantActivityState.RESPONDING -> "Kavya jawab de rahi hai..."
+                    assistantState == AssistantActivityState.EXECUTING -> "Action execute ho raha hai..."
                     else -> "Kavya AI Ready"
                 }
 
@@ -662,20 +641,6 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
                 onPlusClick = {
                     showAttachmentPopup = !showAttachmentPopup
                 },
-                onMicClick = {
-                    if (
-                        micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_OFF ||
-                        micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_ERROR
-                    ) {
-                        viewModel.startListening()
-                    } else {
-                        viewModel.stopListening()
-                    }
-                },
-                isMicListening =
-                    micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_ACTIVE ||
-                    micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_SLEEPING ||
-                    micEngineState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_STARTING,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)

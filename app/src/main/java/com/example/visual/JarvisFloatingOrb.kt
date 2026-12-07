@@ -53,13 +53,11 @@ import kotlin.math.sin
 fun JarvisFloatingOrb(
     state: JarvisOrbState,
     config: JarvisOrbConfig,
-    amplitude: Float = 0f,
     modifier: Modifier = Modifier,
     isWindowOverlay: Boolean = false,
     isMinimized: Boolean = false,
     isExpanded: Boolean? = null,
     transientMotion: OrbTransientMotion = OrbTransientMotion.NONE,
-    isMicActive: Boolean = false,
     onTap: () -> Unit = {},
     onDoubleTap: () -> Unit = {},
     onLongPress: () -> Unit = {},
@@ -68,8 +66,7 @@ fun JarvisFloatingOrb(
     onDragFinished: (() -> Unit)? = null,
     onToggleMinimize: (() -> Unit)? = null,
     onExplainScreen: (() -> Unit)? = null,
-    onReadScreenText: (() -> Unit)? = null,
-    onToggleMic: (() -> Unit)? = null,
+    onSummarizeScreenText: (() -> Unit)? = null,
     onOpenVisionStudio: (() -> Unit)? = null,
     onCloseOrb: (() -> Unit)? = null
 ) {
@@ -79,12 +76,6 @@ fun JarvisFloatingOrb(
     val baseSize = config.sizeDp.dp
     val theme = config.theme
     val reducedMotion = config.reducedMotion
-
-    val smoothAmplitude by animateFloatAsState(
-        targetValue = if (config.soundReactive) amplitude.coerceIn(0f, 1f) else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessHigh),
-        label = "SmoothAmplitude"
-    )
 
     val motionScaleTarget = when (transientMotion) {
         OrbTransientMotion.DRAGGING -> 1.10f
@@ -214,20 +205,16 @@ fun JarvisFloatingOrb(
     )
 
     val glowAlpha = when (state) {
-        JarvisOrbState.LISTENING -> 0.55f + smoothAmplitude * 0.42f
-        JarvisOrbState.SPEAKING -> 0.62f + smoothAmplitude * 0.38f
         JarvisOrbState.THINKING, JarvisOrbState.PROCESSING -> 0.70f
-        JarvisOrbState.WORKING, JarvisOrbState.SCREEN_SHARE_ACTIVE -> 0.62f
+        JarvisOrbState.WORKING, JarvisOrbState.SCREEN_SHARE_ACTIVE, JarvisOrbState.EXPLAINING -> 0.62f
         JarvisOrbState.CONNECTING, JarvisOrbState.LOADING -> 0.52f
         JarvisOrbState.ERROR, JarvisOrbState.SUCCESS -> 0.78f
         else -> 0.36f
     } * config.glowIntensity
 
     val stateScaleTarget = when (state) {
-        JarvisOrbState.SPEAKING -> 1.06f + smoothAmplitude * 0.12f
-        JarvisOrbState.LISTENING -> 1.03f + smoothAmplitude * 0.10f
         JarvisOrbState.THINKING, JarvisOrbState.PROCESSING -> 1.04f
-        JarvisOrbState.SCREEN_SHARE_ACTIVE -> 1.05f
+        JarvisOrbState.SCREEN_SHARE_ACTIVE, JarvisOrbState.EXPLAINING -> 1.05f
         JarvisOrbState.SUCCESS -> 1.09f
         JarvisOrbState.ERROR -> 1.02f
         else -> 1.0f
@@ -413,34 +400,6 @@ fun JarvisFloatingOrb(
                 }
             }
 
-            // Reactive Audio Undulation Rings for SPEAKING / LISTENING
-            if (state == JarvisOrbState.SPEAKING || state == JarvisOrbState.LISTENING) {
-                Canvas(modifier = Modifier.size(baseSize + 18.dp)) {
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val baseRadius = (size.width / 2f) - 8f
-                    val ampFactor = if (reducedMotion) 2f else (5f + smoothAmplitude * 12f)
-
-                    wavePath.reset()
-                    val steps = 56
-                    for (i in 0..steps) {
-                        val angle = (i.toFloat() / steps) * 2 * PI.toFloat()
-                        val wave = sin(angle * 5 + wavePhase) * ampFactor
-                        val r = baseRadius + wave
-                        val x = center.x + r * cos(angle)
-                        val y = center.y + r * sin(angle)
-                        if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
-                    }
-                    wavePath.close()
-
-                    drawPath(
-                        path = wavePath,
-                        brush = Brush.sweepGradient(listOf(corePrimaryColor, theme.secondaryColor, corePrimaryColor)),
-                        style = Stroke(width = 2.5f, cap = StrokeCap.Round),
-                        alpha = 0.85f
-                    )
-                }
-            }
-
             // Main Apple Liquid Glass Orb Body (density-correct specular lighting)
             Box(
                 contentAlignment = Alignment.Center,
@@ -491,39 +450,6 @@ fun JarvisFloatingOrb(
                     )
                 }
                 when (state) {
-                    JarvisOrbState.SPEAKING -> {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.height(24.dp)
-                        ) {
-                            for (i in 0..3) {
-                                val finalBarH = if (reducedMotion) {
-                                    (10f + i * 3f + smoothAmplitude * 10f).coerceIn(6f, 24f)
-                                } else {
-                                    val barH = 10f + 10f * kotlin.math.abs(sin(wavePhase + i * 0.9f))
-                                    (barH + smoothAmplitude * 12f).coerceIn(4f, 24f)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.5.dp)
-                                        .height(finalBarH.dp)
-                                        .clip(CircleShape)
-                                        .background(corePrimaryColor)
-                                )
-                            }
-                        }
-                    }
-
-                    JarvisOrbState.LISTENING -> {
-                        Icon(
-                            imageVector = Icons.Default.Mic,
-                            contentDescription = "Listening",
-                            tint = corePrimaryColor,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
                     JarvisOrbState.THINKING, JarvisOrbState.PROCESSING -> {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -675,25 +601,6 @@ fun JarvisFloatingOrb(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    if (onToggleMic != null) {
-                        IconButton(
-                            onClick = {
-                                if (isExpanded == null) localQuickActions = false
-                                onToggleMic()
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("jarvis_orb_mic_action")
-                        ) {
-                            Icon(
-                                imageVector = if (isMicActive) Icons.Default.Mic else Icons.Default.MicOff,
-                                contentDescription = if (isMicActive) "Mute Microphone" else "Unmute Microphone",
-                                tint = if (isMicActive) Color(0xFF00E676) else Color(0xFFFFB74D),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
                     if (onExplainScreen != null) {
                         IconButton(
                             onClick = {
@@ -713,19 +620,19 @@ fun JarvisFloatingOrb(
                         }
                     }
 
-                    if (onReadScreenText != null) {
+                    if (onSummarizeScreenText != null) {
                         IconButton(
                             onClick = {
                                 if (isExpanded == null) localQuickActions = false
-                                onReadScreenText()
+                                onSummarizeScreenText()
                             },
                             modifier = Modifier
                                 .size(48.dp)
-                                .testTag("jarvis_orb_read_action")
+                                .testTag("jarvis_orb_summarize_action")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.RecordVoiceOver,
-                                contentDescription = "Read Screen Text",
+                                imageVector = Icons.Default.Description,
+                                contentDescription = "Summarize Screen Text",
                                 tint = theme.secondaryColor,
                                 modifier = Modifier.size(20.dp)
                             )

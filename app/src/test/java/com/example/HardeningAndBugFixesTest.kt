@@ -91,18 +91,6 @@ class HardeningAndBugFixesTest {
                     )
                 )
             }
-
-            override suspend fun generateAudioContent(
-                model: String,
-                apiKey: String,
-                request: GenerateContentRequest
-            ): GenerateContentResponse = generateContent(model, apiKey, request)
-
-            override suspend fun generateAudioContentAlpha(
-                model: String,
-                apiKey: String,
-                request: GenerateContentRequest
-            ): GenerateContentResponse = generateContent(model, apiKey, request)
         }
 
         val provider = GeminiProvider(apiServiceProvider = { fakeApiService })

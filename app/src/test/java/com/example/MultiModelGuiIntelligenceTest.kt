@@ -48,7 +48,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [33])
 class MultiModelGuiIntelligenceTest {
 
     @get:Rule

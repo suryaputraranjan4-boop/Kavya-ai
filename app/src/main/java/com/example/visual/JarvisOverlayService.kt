@@ -58,7 +58,6 @@ import com.example.orchestrator.TaskOrchestrationStateMachine
 import com.example.services.ScreenShareManager
 import com.example.utils.AppPreferences
 import com.example.vision.VisualizationOrchestrator
-import com.example.voice.KavyaMicrophoneEngine
 import kotlin.math.roundToInt
 
 /**
@@ -403,7 +402,6 @@ class JarvisOverlayService : Service() {
         val transientMotion by JarvisOverlayController.transientMotion.collectAsState()
         val showFullScreen by JarvisOverlayController.isFullScreenExplainerVisible.collectAsState()
         val previewBitmap by JarvisOverlayController.screenPreviewBitmap.collectAsState()
-        val amplitude by JarvisOverlayController.audioAmplitude.collectAsState()
         val explanationLevel by JarvisOverlayController.activeExplanationLevel.collectAsState()
         val inlineStatusBanner by JarvisOverlayController.inlineStatusBanner.collectAsState()
         val unifiedSessionState by JarvisOverlayController.unifiedSessionState.collectAsState()
@@ -411,15 +409,8 @@ class JarvisOverlayService : Service() {
         val allSteps by ExplanationStepController.steps.collectAsState()
         val currentStep by ExplanationStepController.currentStep.collectAsState()
         val isAutoPlaying by ExplanationStepController.isAutoPlaying.collectAsState()
-        val isMuted by ExplanationStepController.isMuted.collectAsState()
-        val micEngineState by KavyaMicrophoneEngine.engineState.collectAsState()
         val orchestrationSnapshot by TaskOrchestrationStateMachine.snapshot.collectAsState()
         val orbVisualStatus by VisualizationOrchestrator.orbVisualStatusText.collectAsState()
-
-        val isMicActive = micEngineState == KavyaMicrophoneEngine.EngineState.MIC_ACTIVE ||
-            micEngineState == KavyaMicrophoneEngine.EngineState.MIC_LISTENING ||
-            micEngineState == KavyaMicrophoneEngine.EngineState.MIC_SPEECH_DETECTED ||
-            micEngineState == KavyaMicrophoneEngine.EngineState.MIC_SLEEPING
 
         val hasExplanationOrSteps = currentStep != null || activePlan?.cards?.isNotEmpty() == true
         val hasCanvasAnnotations = currentStep != null || activeInstruction != null || activePlan?.instructions?.isNotEmpty() == true
@@ -453,12 +444,10 @@ class JarvisOverlayService : Service() {
                 JarvisFloatingOrb(
                     state = orbState,
                     config = orbConfig,
-                    amplitude = amplitude,
                     isWindowOverlay = true,
                     isMinimized = isMinimized,
                     isExpanded = isExpanded,
                     transientMotion = transientMotion,
-                    isMicActive = isMicActive,
                     onTap = {
                         JarvisOverlayController.toggleOrbExpanded()
                     },
@@ -480,11 +469,8 @@ class JarvisOverlayService : Service() {
                     onExplainScreen = {
                         JarvisGuidanceEngine.explainActiveScreenAsync(this@JarvisOverlayService)
                     },
-                    onReadScreenText = {
-                        JarvisGuidanceEngine.readCurrentScreenAloud(this@JarvisOverlayService)
-                    },
-                    onToggleMic = {
-                        handleMicToggleFromOrb(micEngineState)
+                    onSummarizeScreenText = {
+                        JarvisGuidanceEngine.summarizeCurrentScreenText(this@JarvisOverlayService)
                     },
                     onOpenVisionStudio = {
                         openVisionStudioFromOverlay()
@@ -620,11 +606,9 @@ class JarvisOverlayService : Service() {
                             activePlan = activePlan,
                             theme = orbConfig.theme,
                             isAutoPlaying = isAutoPlaying,
-                            isMuted = isMuted,
                             onPreviousStep = { ExplanationStepController.previousStep() },
                             onNextStep = { ExplanationStepController.nextStep() },
                             onToggleAutoPlay = { ExplanationStepController.toggleAutoPlay() },
-                            onToggleMute = { ExplanationStepController.toggleMute() },
                             onToggleDim = { ExplanationStepController.toggleDimming() },
                             onExplainScreenAgain = {
                                 JarvisGuidanceEngine.explainActiveScreenAsync(this@JarvisOverlayService)
@@ -651,12 +635,10 @@ class JarvisOverlayService : Service() {
                     JarvisFloatingOrb(
                         state = orbState,
                         config = orbConfig,
-                        amplitude = amplitude,
                         isWindowOverlay = true,
                         isMinimized = isMinimized,
                         isExpanded = isExpanded,
                         transientMotion = transientMotion,
-                        isMicActive = isMicActive,
                         onTap = {
                             JarvisOverlayController.toggleOrbExpanded()
                         },
@@ -679,11 +661,8 @@ class JarvisOverlayService : Service() {
                         onExplainScreen = {
                             JarvisGuidanceEngine.explainActiveScreenAsync(this@JarvisOverlayService)
                         },
-                        onReadScreenText = {
-                            JarvisGuidanceEngine.readCurrentScreenAloud(this@JarvisOverlayService)
-                        },
-                        onToggleMic = {
-                            handleMicToggleFromOrb(micEngineState)
+                        onSummarizeScreenText = {
+                            JarvisGuidanceEngine.summarizeCurrentScreenText(this@JarvisOverlayService)
                         },
                         onOpenVisionStudio = {
                             openVisionStudioFromOverlay()
@@ -705,24 +684,6 @@ class JarvisOverlayService : Service() {
             putExtra(MainActivity.EXTRA_OPEN_ROUTE, "jarvis_intelligence")
         }
         startActivity(intent)
-    }
-
-    private fun handleMicToggleFromOrb(micState: KavyaMicrophoneEngine.EngineState) {
-        when (micState) {
-            KavyaMicrophoneEngine.EngineState.MIC_OFF,
-            KavyaMicrophoneEngine.EngineState.MIC_ERROR -> {
-                KavyaMicrophoneEngine.startService(this)
-            }
-            KavyaMicrophoneEngine.EngineState.MIC_SLEEPING -> {
-                KavyaMicrophoneEngine.wake(this)
-            }
-            KavyaMicrophoneEngine.EngineState.MIC_MUTED -> {
-                KavyaMicrophoneEngine.setMuted(this, false)
-            }
-            else -> {
-                KavyaMicrophoneEngine.toggleMute(this)
-            }
-        }
     }
 
     private fun onOrbDragged(dx: Float, dy: Float) {
@@ -883,7 +844,7 @@ class JarvisOverlayService : Service() {
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle("JARVIS Live Overlay Active")
-            .setContentText("Tap orb or ask by voice to explain or guide on any screen")
+            .setContentText("Tap orb to explain or guide on any screen")
             .setContentIntent(openAppIntent)
             .setOngoing(true)
             .addAction(android.R.drawable.ic_menu_search, "Explain Screen", explainIntent)

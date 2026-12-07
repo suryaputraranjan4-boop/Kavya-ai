@@ -27,19 +27,19 @@ enum class EmotionState {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun HolographicKavya(
-    voiceState: VoiceState,
+    assistantState: AssistantActivityState,
     modifier: Modifier = Modifier,
     emotionState: EmotionState = EmotionState.NEUTRAL
 ) {
     val context = LocalContext.current
     var isPlayerAvailable by remember { mutableStateOf(true) }
 
-    // Target media resource based on voice state
-    val targetRawRes = remember(voiceState) {
-        when (voiceState) {
-            VoiceState.IDLE, VoiceState.ERROR -> R.raw.kavya_idle
-            VoiceState.UNDERSTANDING, VoiceState.THINKING, VoiceState.EXECUTING -> R.raw.kavya_thinking
-            VoiceState.SPEAKING -> R.raw.kavya_speaking
+    // Target visual avatar video resource based on assistant state (always muted)
+    val targetRawRes = remember(assistantState) {
+        when (assistantState) {
+            AssistantActivityState.IDLE, AssistantActivityState.ERROR -> R.raw.kavya_idle
+            AssistantActivityState.UNDERSTANDING, AssistantActivityState.THINKING, AssistantActivityState.EXECUTING -> R.raw.kavya_thinking
+            AssistantActivityState.RESPONDING -> R.raw.kavya_speaking
         }
     }
 
@@ -48,10 +48,9 @@ fun HolographicKavya(
         try {
             ExoPlayer.Builder(context).build().apply {
                 repeatMode = Player.REPEAT_MODE_ALL
-                volume = 0f // Mute
+                volume = 0f // Visual avatar animation is strictly muted
                 addListener(object : Player.Listener {
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        // If system media codec fails, fallback gracefully without crashing
                         isPlayerAvailable = false
                     }
                 })
@@ -86,16 +85,16 @@ fun HolographicKavya(
     val infiniteTransition = rememberInfiniteTransition(label = "KavyaGlow")
     val glowAlpha by infiniteTransition.animateFloat(
         initialValue = 0.15f,
-        targetValue = when (voiceState) {
-            VoiceState.THINKING -> 0.35f
-            VoiceState.SPEAKING -> 0.4f
+        targetValue = when (assistantState) {
+            AssistantActivityState.THINKING -> 0.35f
+            AssistantActivityState.RESPONDING -> 0.4f
             else -> 0.25f
         },
         animationSpec = infiniteRepeatable(
             animation = tween(
-                when (voiceState) {
-                    VoiceState.THINKING -> 600
-                    VoiceState.SPEAKING -> 1200
+                when (assistantState) {
+                    AssistantActivityState.THINKING -> 600
+                    AssistantActivityState.RESPONDING -> 1200
                     else -> 4000
                 },
                 easing = FastOutSlowInEasing
@@ -117,9 +116,9 @@ fun HolographicKavya(
                 .alpha(glowAlpha)
                 .blur(40.dp)
                 .background(
-                    color = when (voiceState) {
-                        VoiceState.UNDERSTANDING, VoiceState.THINKING, VoiceState.EXECUTING -> Color(0xFFBA68C8)
-                        VoiceState.ERROR -> Color(0xFFE57373)
+                    color = when (assistantState) {
+                        AssistantActivityState.UNDERSTANDING, AssistantActivityState.THINKING, AssistantActivityState.EXECUTING -> Color(0xFFBA68C8)
+                        AssistantActivityState.ERROR -> Color(0xFFE57373)
                         else -> Color(0xFF81D4FA)
                     },
                     shape = androidx.compose.foundation.shape.CircleShape

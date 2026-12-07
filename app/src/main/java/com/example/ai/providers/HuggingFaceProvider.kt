@@ -55,7 +55,6 @@ enum class HfSpecializedTask(val pipelineTag: String) {
     IMAGE_CLASSIFICATION("image-classification"),
     OBJECT_DETECTION("object-detection"),
     EMBEDDINGS("feature-extraction"),
-    SPEECH_TO_TEXT("automatic-speech-recognition"),
     TRANSLATION("translation"),
     IMAGE_GENERATION("text-to-image"),
     SENTIMENT_CLASSIFICATION("text-classification")
@@ -91,7 +90,6 @@ class HuggingFaceProvider : AIProvider {
         const val MODEL_IMAGE_CLASSIFICATION = "google/vit-base-patch16-224"
         const val MODEL_OBJECT_DETECTION = "facebook/detr-resnet-50"
         const val MODEL_EMBEDDINGS = "sentence-transformers/all-MiniLM-L6-v2"
-        const val MODEL_SPEECH_TO_TEXT = "openai/whisper-large-v3-turbo"
         const val MODEL_TRANSLATION = "Helsinki-NLP/opus-mt-en-hi"
         const val MODEL_IMAGE_GEN = "black-forest-labs/FLUX.1-schnell"
         const val MODEL_SENTIMENT = "cardiffnlp/twitter-roberta-base-sentiment-latest"
@@ -793,7 +791,6 @@ class HuggingFaceProvider : AIProvider {
             HfSpecializedTask.IMAGE_CLASSIFICATION -> MODEL_IMAGE_CLASSIFICATION
             HfSpecializedTask.OBJECT_DETECTION -> MODEL_OBJECT_DETECTION
             HfSpecializedTask.EMBEDDINGS -> MODEL_EMBEDDINGS
-            HfSpecializedTask.SPEECH_TO_TEXT -> MODEL_SPEECH_TO_TEXT
             HfSpecializedTask.TRANSLATION -> MODEL_TRANSLATION
             HfSpecializedTask.IMAGE_GENERATION -> MODEL_IMAGE_GEN
             HfSpecializedTask.SENTIMENT_CLASSIFICATION -> MODEL_SENTIMENT

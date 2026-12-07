@@ -29,7 +29,7 @@ import java.security.MessageDigest
 import java.util.zip.GZIPOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [33])
 class VisualizationTechnologyLibraryTest {
 
     @get:Rule

@@ -1289,17 +1289,17 @@ class AiAuthorityAndOrchestratorRegressionTest {
         com.example.visual.ExplanationStepController.startSequence(steps, autoAdvance = false)
         assertEquals(1, com.example.visual.ExplanationStepController.currentStep.value?.stepNumber)
 
-        val nextReply = com.example.visual.JarvisGuidanceEngine.handleVoiceGuidanceControlCommand(app, "next")
+        val nextReply = com.example.visual.JarvisGuidanceEngine.handleGuidanceControlCommand(app, "next")
         assertNotNull(nextReply)
         assertTrue(nextReply!!.contains("Step 2 of 2"))
         assertEquals(2, com.example.visual.ExplanationStepController.currentStep.value?.stepNumber)
 
-        val prevReply = com.example.visual.JarvisGuidanceEngine.handleVoiceGuidanceControlCommand(app, "previous")
+        val prevReply = com.example.visual.JarvisGuidanceEngine.handleGuidanceControlCommand(app, "previous")
         assertNotNull(prevReply)
         assertTrue(prevReply!!.contains("Step 1 of 2"))
         assertEquals(1, com.example.visual.ExplanationStepController.currentStep.value?.stepNumber)
 
-        val repeatReply = com.example.visual.JarvisGuidanceEngine.handleVoiceGuidanceControlCommand(app, "phir se batao")
+        val repeatReply = com.example.visual.JarvisGuidanceEngine.handleGuidanceControlCommand(app, "phir se batao")
         assertNotNull(repeatReply)
         assertTrue(repeatReply!!.contains("First tap the Settings icon"))
 

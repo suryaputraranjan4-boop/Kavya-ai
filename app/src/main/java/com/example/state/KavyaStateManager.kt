@@ -2,16 +2,15 @@ package com.example.state
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import com.example.ui.components.VoiceState
+import com.example.ui.components.AssistantActivityState
 
 /**
- * Requirement 18: Real Task State Machine
- * IDLE -> LISTENING -> UNDERSTANDING -> PLANNING -> EXECUTING -> VERIFYING -> COMPLETED
+ * Real Task State Machine:
+ * IDLE -> UNDERSTANDING -> PLANNING -> EXECUTING -> VERIFYING -> COMPLETED
  * Failure / Recovery States: WAITING, RETRYING, NEEDS_USER, FAILED, CANCELLED
  */
 enum class TaskState {
     IDLE,
-    LISTENING,
     UNDERSTANDING,
     PLANNING,
     OPENING_APP,
@@ -31,7 +30,7 @@ enum class TaskState {
 
 data class KavyaGlobalState(
     val conversationState: String = "IDLE",
-    val voiceState: VoiceState = VoiceState.IDLE,
+    val assistantState: AssistantActivityState = AssistantActivityState.IDLE,
     val taskState: TaskState = TaskState.IDLE,
     val taskStateDetail: String? = null,
     val cgiState: String = "IDLE",
@@ -65,18 +64,18 @@ object KavyaStateManager {
         )
     }
 
-    fun updateVoiceState(vs: VoiceState) {
-        val mappedTaskState = when (vs) {
-            VoiceState.THINKING -> TaskState.UNDERSTANDING
-            VoiceState.SPEAKING -> if (_state.value.taskState == TaskState.EXECUTING) TaskState.EXECUTING else TaskState.COMPLETED
-            VoiceState.IDLE -> if (_state.value.taskState == TaskState.COMPLETED || _state.value.taskState == TaskState.FAILED) _state.value.taskState else TaskState.IDLE
+    fun updateAssistantState(state: AssistantActivityState) {
+        val mappedTaskState = when (state) {
+            AssistantActivityState.THINKING -> TaskState.UNDERSTANDING
+            AssistantActivityState.RESPONDING -> if (_state.value.taskState == TaskState.EXECUTING) TaskState.EXECUTING else TaskState.COMPLETED
+            AssistantActivityState.IDLE -> if (_state.value.taskState == TaskState.COMPLETED || _state.value.taskState == TaskState.FAILED) _state.value.taskState else TaskState.IDLE
             else -> _state.value.taskState
         }
         _state.value = _state.value.copy(
-            voiceState = vs,
+            assistantState = state,
             taskState = mappedTaskState,
-            cgiState = vs.name,
-            conversationState = if (vs == VoiceState.SPEAKING || vs == VoiceState.THINKING) "ACTIVE" else "IDLE"
+            cgiState = state.name,
+            conversationState = if (state == AssistantActivityState.RESPONDING || state == AssistantActivityState.THINKING) "ACTIVE" else "IDLE"
         )
     }
 
@@ -95,7 +94,7 @@ object KavyaStateManager {
             lastResult = result ?: _state.value.lastResult
         )
     }
-    
+
     fun setGeminiState(requestState: String, error: String? = null) {
         _state.value = _state.value.copy(
             geminiRequestState = requestState,

@@ -10,7 +10,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,26 +31,19 @@ import com.example.ui.theme.*
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class VoiceState {
-    IDLE, UNDERSTANDING, THINKING, EXECUTING, SPEAKING, ERROR
+enum class AssistantActivityState {
+    IDLE, UNDERSTANDING, THINKING, EXECUTING, RESPONDING, ERROR
 }
 
 @Composable
-fun KavyaVoiceOrb(
-    state: VoiceState,
+fun KavyaAssistantOrb(
+    state: AssistantActivityState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    baseSize: Dp = 150.dp,
-    amplitude: Float = 0f
+    baseSize: Dp = 150.dp
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-
-    val animatedAmplitude by animateFloatAsState(
-        targetValue = (amplitude / 1500f).coerceIn(0f, 1f),
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "AmplitudeSpring"
-    )
 
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed) 0.93f else 1f,
@@ -70,24 +63,24 @@ fun KavyaVoiceOrb(
         label = "IdleBreath"
     )
 
-    val speakingFloatY by infiniteTransition.animateFloat(
+    val respondingFloatY by infiniteTransition.animateFloat(
         initialValue = -4f,
         targetValue = 4f,
         animationSpec = infiniteRepeatable(
             animation = tween(2200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "SpeakingFloatY"
+        label = "RespondingFloatY"
     )
 
-    val speakingPulse by infiniteTransition.animateFloat(
+    val respondingPulse by infiniteTransition.animateFloat(
         initialValue = 1.01f,
         targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
             animation = tween(1400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "SpeakingPulse"
+        label = "RespondingPulse"
     )
 
     val wavePhase by infiniteTransition.animateFloat(
@@ -111,45 +104,45 @@ fun KavyaVoiceOrb(
     )
 
     val baseScaleTarget = when (state) {
-        VoiceState.IDLE -> 1.0f
-        VoiceState.UNDERSTANDING -> 1.03f
-        VoiceState.THINKING -> 1.04f
-        VoiceState.EXECUTING -> 1.05f
-        VoiceState.SPEAKING -> 1.08f
-        VoiceState.ERROR -> 1.0f
+        AssistantActivityState.IDLE -> 1.0f
+        AssistantActivityState.UNDERSTANDING -> 1.03f
+        AssistantActivityState.THINKING -> 1.04f
+        AssistantActivityState.EXECUTING -> 1.05f
+        AssistantActivityState.RESPONDING -> 1.08f
+        AssistantActivityState.ERROR -> 1.0f
     }
 
     val stateScale by animateFloatAsState(
-        targetValue = baseScaleTarget + (animatedAmplitude * 0.06f),
+        targetValue = baseScaleTarget,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
         label = "StateScale"
     )
 
     val finalScale = when (state) {
-        VoiceState.IDLE -> stateScale * idleBreath * pressScale
-        VoiceState.SPEAKING -> stateScale * speakingPulse * pressScale
-        VoiceState.THINKING -> stateScale * idleBreath * pressScale
+        AssistantActivityState.IDLE -> stateScale * idleBreath * pressScale
+        AssistantActivityState.RESPONDING -> stateScale * respondingPulse * pressScale
+        AssistantActivityState.THINKING -> stateScale * idleBreath * pressScale
         else -> stateScale * pressScale
     }
 
-    val offsetY = if (state == VoiceState.SPEAKING) speakingFloatY else 0f
+    val offsetY = if (state == AssistantActivityState.RESPONDING) respondingFloatY else 0f
 
     val glowColor = when (state) {
-        VoiceState.IDLE -> Primary.copy(alpha = 0.20f)
-        VoiceState.UNDERSTANDING -> PrimaryLight.copy(alpha = 0.34f)
-        VoiceState.THINKING -> AccentCyan.copy(alpha = 0.34f)
-        VoiceState.EXECUTING -> SuccessGreen.copy(alpha = 0.34f)
-        VoiceState.SPEAKING -> PrimaryLight.copy(alpha = 0.44f)
-        VoiceState.ERROR -> Error.copy(alpha = 0.32f)
+        AssistantActivityState.IDLE -> Primary.copy(alpha = 0.20f)
+        AssistantActivityState.UNDERSTANDING -> PrimaryLight.copy(alpha = 0.34f)
+        AssistantActivityState.THINKING -> AccentCyan.copy(alpha = 0.34f)
+        AssistantActivityState.EXECUTING -> SuccessGreen.copy(alpha = 0.34f)
+        AssistantActivityState.RESPONDING -> PrimaryLight.copy(alpha = 0.44f)
+        AssistantActivityState.ERROR -> Error.copy(alpha = 0.32f)
     }
 
     val gradientColors = when (state) {
-        VoiceState.IDLE -> listOf(Primary, PrimaryLight, Secondary)
-        VoiceState.UNDERSTANDING -> listOf(PrimaryLight, AccentCyan, Primary)
-        VoiceState.THINKING -> listOf(AccentCyan, Secondary, PrimaryLight)
-        VoiceState.EXECUTING -> listOf(SuccessGreen, AccentCyan, Primary)
-        VoiceState.SPEAKING -> listOf(Primary, PrimaryLight, AccentPurpleLight, Primary)
-        VoiceState.ERROR -> listOf(Error, Color(0xFFFF7A70))
+        AssistantActivityState.IDLE -> listOf(Primary, PrimaryLight, Secondary)
+        AssistantActivityState.UNDERSTANDING -> listOf(PrimaryLight, AccentCyan, Primary)
+        AssistantActivityState.THINKING -> listOf(AccentCyan, Secondary, PrimaryLight)
+        AssistantActivityState.EXECUTING -> listOf(SuccessGreen, AccentCyan, Primary)
+        AssistantActivityState.RESPONDING -> listOf(Primary, PrimaryLight, AccentPurpleLight, Primary)
+        AssistantActivityState.ERROR -> listOf(Error, Color(0xFFFF7A70))
     }
 
     Box(
@@ -164,7 +157,7 @@ fun KavyaVoiceOrb(
                 onClick = onClick
             )
     ) {
-        // Outer Ambient Radial Glow Halo (density-correct Canvas)
+        // Outer Ambient Radial Glow Halo
         Canvas(modifier = Modifier.size(baseSize + 40.dp)) {
             drawCircle(
                 brush = Brush.radialGradient(
@@ -181,12 +174,12 @@ fun KavyaVoiceOrb(
             )
         }
 
-        // Waveform ring when speaking
-        if (state == VoiceState.SPEAKING) {
+        // Animated ring when actively responding
+        if (state == AssistantActivityState.RESPONDING) {
             Canvas(modifier = Modifier.size(baseSize + 24.dp)) {
                 val c = center
                 val baseRadius = (size.minDimension / 2f) - 8f
-                val waveAmp = 5.5f + (animatedAmplitude * 4f)
+                val waveAmp = 5.5f
                 val path = Path()
                 val steps = 72
                 for (i in 0..steps) {
@@ -207,7 +200,7 @@ fun KavyaVoiceOrb(
             }
         }
 
-        // Frosted Apple Liquid Glass Sphere
+        // Frosted Glass Sphere
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -232,28 +225,26 @@ fun KavyaVoiceOrb(
                     brush = Brush.verticalGradient(
                         colors = listOf(
                             Color(0x75FFFFFF),
-                            PrimaryLight.copy(alpha = if (state == VoiceState.IDLE) 0.35f else 0.72f),
+                            PrimaryLight.copy(alpha = if (state == AssistantActivityState.IDLE) 0.35f else 0.72f),
                             Color(0x1CFFFFFF)
                         )
                     ),
                     shape = CircleShape
                 )
         ) {
-            // Density-correct specular glass dome & subtle core tint
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            (if (state == VoiceState.ERROR) Error else PrimaryLight).copy(alpha = 0.24f),
+                            (if (state == AssistantActivityState.ERROR) Error else PrimaryLight).copy(alpha = 0.24f),
                             Color.Transparent
                         ),
                         center = Offset(w * 0.34f, h * 0.28f),
                         radius = w * 0.78f
                     )
                 )
-                // Crisp top-left Apple glass specular crescent
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(Color(0x42FFFFFF), Color.Transparent),
@@ -264,37 +255,7 @@ fun KavyaVoiceOrb(
             }
 
             when (state) {
-                VoiceState.SPEAKING -> {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.height(34.dp)
-                    ) {
-                        for (i in 0..4) {
-                            val barHeight by infiniteTransition.animateFloat(
-                                initialValue = 9f,
-                                targetValue = 30f,
-                                animationSpec = infiniteRepeatable(
-                                    animation = tween(380 + ((4 - i) * 75), easing = FastOutSlowInEasing),
-                                    repeatMode = RepeatMode.Reverse
-                                ),
-                                label = "SpeakBar$i"
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(4.dp)
-                                    .height(barHeight.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(Color.White, PrimaryLight)
-                                        )
-                                    )
-                            )
-                        }
-                    }
-                }
-                VoiceState.THINKING, VoiceState.EXECUTING -> {
+                AssistantActivityState.THINKING, AssistantActivityState.EXECUTING, AssistantActivityState.RESPONDING -> {
                     Box(
                         modifier = Modifier
                             .size(28.dp)
@@ -317,8 +278,8 @@ fun KavyaVoiceOrb(
                             .border(1.dp, Color(0x2BFFFFFF), CircleShape)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Mic,
-                            contentDescription = "Kavya Voice Control",
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "Kavya Assistant Status",
                             tint = TextPrimary,
                             modifier = Modifier.size(22.dp)
                         )

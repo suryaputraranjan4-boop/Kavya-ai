@@ -13,8 +13,6 @@ import com.example.ai.offline.ModelDownloadCoordinator
 import com.example.ai.offline.ModelLifecycleState
 import com.example.ai.offline.OfflineStorageProfile
 import com.example.ai.offline.OnDeviceVisionOrchestrator
-import com.example.ai.tts.VoiceEngine
-import com.example.ai.tts.VoiceEngineManager
 import com.example.visual.ExplanationStepController
 import com.example.visual.GraphChartType
 import com.example.visual.JarvisGuidanceEngine
@@ -45,7 +43,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [33])
 class KokoroAndMultiModelUpgradeTest {
 
     @get:Rule
@@ -61,31 +59,7 @@ class KokoroAndMultiModelUpgradeTest {
     }
 
     // =========================================================================
-    // 1. VOICE ENGINE BILINGUAL SEGMENTER & ZERO-DOWNLOAD ENGINE TESTS
-    // =========================================================================
-
-    @Test
-    fun voiceEngineManager_segmentsBilingualHindiAndEnglishClausesCleanly() {
-        val mixed = "नमस्ते! Kavya ready hai. Please open the Settings menu now."
-        val segments = VoiceEngineManager.segmentBilingualText(mixed)
-        assertTrue("Expected >= 2 bilingual segments", segments.size >= 2)
-        assertTrue("Expected at least one Devanagari Hindi segment", segments.any { it.second })
-        assertTrue("Expected at least one Latin/English segment", segments.any { !it.second })
-    }
-
-    @Test
-    fun voiceEngineManager_switchesBetweenGeminiAndBuiltInOfflineSystemTts() {
-        val voiceMgr = VoiceEngineManager.getInstance(context)
-        voiceMgr.setActiveEngine(VoiceEngine.SYSTEM_TTS)
-        assertEquals(VoiceEngine.SYSTEM_TTS, voiceMgr.getActiveEngine())
-        assertTrue(voiceMgr.getActiveEngine().isOffline)
-
-        voiceMgr.setActiveEngine(VoiceEngine.GEMINI_VOICE)
-        assertEquals(VoiceEngine.GEMINI_VOICE, voiceMgr.getActiveEngine())
-    }
-
-    // =========================================================================
-    // 2. MODEL CATALOG, LIFECYCLE & BATCH DOWNLOAD BUDGET TESTS
+    // 1. MODEL CATALOG, LIFECYCLE & BATCH DOWNLOAD BUDGET TESTS
     // =========================================================================
 
     @Test
@@ -124,7 +98,7 @@ class KokoroAndMultiModelUpgradeTest {
         try {
             val baseDir = tempFolder.newFolder("budget_check")
             val coordinator = ModelDownloadCoordinator.getInstance(context)
-            val recommendedIds = ModelCatalog.getSpeechRecognitionDescriptors().map { it.manifest.modelId }
+            val recommendedIds = ModelCatalog.allDescriptors().take(1).map { it.manifest.modelId }
 
             val okPreview = coordinator.previewBatchBudget(
                 modelIds = recommendedIds,

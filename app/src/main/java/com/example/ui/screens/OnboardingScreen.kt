@@ -45,7 +45,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavController
 import com.example.services.KavyaAccessibilityService
 import com.example.ui.components.GlassCard
-import com.example.ui.components.KavyaVoiceOrb
+import com.example.ui.components.KavyaAssistantOrb
 import com.example.ui.components.StatusBadge
 import com.example.ui.theme.*
 import com.example.utils.AppPreferences
@@ -208,8 +208,6 @@ fun OnboardingScreen(
                     5 -> Step5Finish(
                         onFinish = {
                             AppPreferences.setOnboardingCompleted(context, true)
-                            // Greet user with Kavya's sweet friendly tone
-                            viewModel.speakMessage("Hi, I am Kavya. I'm ready to make things effortless for you. What are we starting with? ✨")
                             navController.navigate("home") {
                                 popUpTo("onboarding") { inclusive = true }
                             }
@@ -319,15 +317,15 @@ private fun Step1Welcome(
     ) {
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Center Visual Element: Kavya Voice Orb
+        // Center Visual Element: Kavya Assistant Orb
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 modifier = Modifier
                     .size(160.dp),
                 contentAlignment = Alignment.Center
             ) {
-                KavyaVoiceOrb(
-                    state = com.example.ui.components.VoiceState.SPEAKING,
+                KavyaAssistantOrb(
+                    state = com.example.ui.components.AssistantActivityState.RESPONDING,
                     onClick = {}
                 )
             }
@@ -363,7 +361,7 @@ private fun Step1Welcome(
                 icon = Icons.Default.AutoAwesome,
                 iconTint = PrimaryLight,
                 title = "Grounded & Intelligent AI",
-                desc = "Natural, expressive alto voice with emotional intelligence and deep warmth."
+                desc = "Natural, grounded AI reasoning with emotional intelligence and deep warmth."
             )
             FeatureHighlightRow(
                 icon = Icons.Default.TouchApp,
@@ -943,7 +941,7 @@ private fun Step4Dashboard(
 
         item {
             Text(
-                text = "💡 Tip: You can adjust permissions and voice settings anytime from Settings in the app.",
+                text = "💡 Tip: You can adjust permissions and preferences anytime from Settings in the app.",
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                 color = TextTertiary,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -1028,13 +1026,13 @@ private fun Step5Finish(
         Spacer(modifier = Modifier.height(10.dp))
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            // Glowing Kavya Voice Orb in active celebration
+            // Glowing Kavya Assistant Orb in active celebration
             Box(
                 modifier = Modifier.size(180.dp),
                 contentAlignment = Alignment.Center
             ) {
-                KavyaVoiceOrb(
-                    state = com.example.ui.components.VoiceState.SPEAKING,
+                KavyaAssistantOrb(
+                    state = com.example.ui.components.AssistantActivityState.RESPONDING,
                     onClick = {}
                 )
             }
@@ -1062,7 +1060,7 @@ private fun Step5Finish(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "Kavya is ready to assist, listen, and keep you company. Say \"Hey Kavya\" or type anything in chat to get started! ✨",
+                text = "Kavya is ready to assist, guide your screen, and keep you company. Type anything in chat to get started! ✨",
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 21.sp),
                 color = TextSecondary,
                 textAlign = TextAlign.Center,

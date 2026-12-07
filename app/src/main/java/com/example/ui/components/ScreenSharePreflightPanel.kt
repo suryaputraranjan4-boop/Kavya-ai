@@ -37,7 +37,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.example.ai.tts.ModelDownloadStatus
 import com.example.services.KavyaAccessibilityService
 import com.example.services.ScreenShareManager
 import com.example.ui.theme.*
@@ -46,9 +45,7 @@ import com.example.utils.PermissionsManager
 
 enum class PreflightCheckId {
     OVERLAY,
-    MICROPHONE,
     NOTIFICATION,
-    VOICE_MODEL,
     MEDIA_PROJECTION,
     ACCESSIBILITY,
     USAGE_ACCESS,
@@ -116,20 +113,14 @@ object ScreenSharePreflightEvaluator {
     fun inspect(
         context: Context,
         shareState: ScreenShareManager.ScreenShareState,
-        modelStatus: ModelDownloadStatus,
-        modelReadyOnDisk: Boolean,
-        modelProgress: Float = 0f,
-        modelProgressText: String = "",
         androidSdkInt: Int = Build.VERSION.SDK_INT
     ): PreflightSnapshot {
         val overlayGranted = PermissionsManager.canDrawOverlays(context)
-        val micGranted = PermissionsManager.hasRecordAudioPermission(context)
         val notificationGranted = if (androidSdkInt >= Build.VERSION_CODES.TIRAMISU) {
             AppPreferences.hasNotificationPermission(context)
         } else {
             true
         }
-        val voiceModelReady = modelStatus == ModelDownloadStatus.READY || modelReadyOnDisk
         val projectionActive = shareState is ScreenShareManager.ScreenShareState.Active ||
             shareState is ScreenShareManager.ScreenShareState.StaleFrame ||
             shareState is ScreenShareManager.ScreenShareState.Paused ||
@@ -145,12 +136,7 @@ object ScreenSharePreflightEvaluator {
 
         return evaluate(
             overlayGranted = overlayGranted,
-            micGranted = micGranted,
             notificationGranted = notificationGranted,
-            voiceModelReady = voiceModelReady,
-            voiceModelStatus = modelStatus,
-            voiceModelProgress = modelProgress,
-            voiceModelProgressText = modelProgressText,
             mediaProjectionGranted = projectionActive,
             accessibilityGranted = accessibilityGranted,
             usageAccessGranted = usageAccessGranted,
@@ -161,12 +147,7 @@ object ScreenSharePreflightEvaluator {
 
     fun evaluate(
         overlayGranted: Boolean,
-        micGranted: Boolean,
         notificationGranted: Boolean,
-        voiceModelReady: Boolean,
-        voiceModelStatus: ModelDownloadStatus = if (voiceModelReady) ModelDownloadStatus.READY else ModelDownloadStatus.NOT_DOWNLOADED,
-        voiceModelProgress: Float = if (voiceModelReady) 1f else 0f,
-        voiceModelProgressText: String = "",
         mediaProjectionGranted: Boolean,
         accessibilityGranted: Boolean,
         usageAccessGranted: Boolean,
@@ -174,29 +155,6 @@ object ScreenSharePreflightEvaluator {
         androidSdkInt: Int = Build.VERSION.SDK_INT
     ): PreflightSnapshot {
         val notifGrantedEffective = if (androidSdkInt < Build.VERSION_CODES.TIRAMISU) true else notificationGranted
-        val voiceCheckStatus = when {
-            voiceModelReady -> PreflightCheckStatus.OPTIONAL_GRANTED
-            voiceModelStatus == ModelDownloadStatus.DOWNLOADING ||
-                voiceModelStatus == ModelDownloadStatus.VERIFYING -> PreflightCheckStatus.IN_PROGRESS
-            else -> PreflightCheckStatus.OPTIONAL_MISSING
-        }
-        val voiceStatusLabel = when {
-            voiceModelReady -> "Optional • Installed"
-            voiceModelStatus == ModelDownloadStatus.DOWNLOADING ->
-                "Downloading ${(voiceModelProgress * 100).toInt().coerceIn(0, 99)}%"
-            voiceModelStatus == ModelDownloadStatus.VERIFYING -> "Verifying..."
-            voiceModelStatus == ModelDownloadStatus.PAUSED -> "Paused"
-            voiceModelStatus == ModelDownloadStatus.ERROR -> "Retry optional fetch"
-            else -> "Optional (Gemini default)"
-        }
-        val voiceActionLabel = when {
-            voiceModelReady -> "Installed"
-            voiceModelStatus == ModelDownloadStatus.DOWNLOADING -> "Pause"
-            voiceModelStatus == ModelDownloadStatus.VERIFYING -> "Checking..."
-            voiceModelStatus == ModelDownloadStatus.PAUSED -> "Resume Download"
-            voiceModelStatus == ModelDownloadStatus.ERROR -> "Re-download"
-            else -> "Optional Download"
-        }
 
         val items = listOf(
             PreflightCheckItem(
@@ -209,19 +167,10 @@ object ScreenSharePreflightEvaluator {
                 actionLabel = if (overlayGranted) "Granted" else "Open Settings"
             ),
             PreflightCheckItem(
-                id = PreflightCheckId.MICROPHONE,
-                title = "Microphone permission",
-                purpose = "Enables hands-free voice questions and continuous voice conversation while screen sharing.",
-                isRequired = true,
-                status = if (micGranted) PreflightCheckStatus.GRANTED else PreflightCheckStatus.MISSING,
-                statusLabel = if (micGranted) "Granted" else "Missing",
-                actionLabel = if (micGranted) "Granted" else "Allow Mic"
-            ),
-            PreflightCheckItem(
                 id = PreflightCheckId.NOTIFICATION,
                 title = "Notification permission",
                 purpose = if (androidSdkInt >= Build.VERSION_CODES.TIRAMISU) {
-                    "Required on Android 13+ for foreground screen capture and live voice service notifications."
+                    "Required on Android 13+ for foreground screen capture and live overlay service notifications."
                 } else {
                     "Automatically granted below Android 13 for screen capture service controls."
                 },
@@ -229,17 +178,6 @@ object ScreenSharePreflightEvaluator {
                 status = if (notifGrantedEffective) PreflightCheckStatus.GRANTED else PreflightCheckStatus.MISSING,
                 statusLabel = if (notifGrantedEffective) "Granted" else "Missing",
                 actionLabel = if (notifGrantedEffective) "Granted" else "Allow Alerts"
-            ),
-            PreflightCheckItem(
-                id = PreflightCheckId.VOICE_MODEL,
-                title = "Voice synthesis engine",
-                purpose = voiceModelProgressText.ifBlank {
-                    "Gemini Voice with built-in offline Android System TTS fallback is ready out of the box (no downloads required)."
-                },
-                isRequired = false,
-                status = voiceCheckStatus,
-                statusLabel = voiceStatusLabel,
-                actionLabel = voiceActionLabel
             ),
             PreflightCheckItem(
                 id = PreflightCheckId.MEDIA_PROJECTION,
@@ -329,11 +267,7 @@ fun rememberScreenSharePreflightSnapshot(
     val snapshot = remember(refreshTick, shareState) {
         ScreenSharePreflightEvaluator.inspect(
             context = context,
-            shareState = shareState,
-            modelStatus = ModelDownloadStatus.READY,
-            modelReadyOnDisk = true,
-            modelProgress = 1f,
-            modelProgressText = "Gemini Voice + built-in offline Android System TTS ready."
+            shareState = shareState
         )
     }
     return snapshot to refresh
@@ -404,7 +338,7 @@ fun ScreenSharePreflightSummaryCard(
                         val missingNames = snapshot.remainingAllRequiredItems.joinToString(", ") { it.title }
                         Text(
                             text = if (missingNames.isBlank()) {
-                                "Required permissions are ready (Gemini Voice active by default)."
+                                "Required screen sharing permissions are ready."
                             } else {
                                 "Remaining: $missingNames"
                             },
@@ -450,8 +384,7 @@ fun ScreenSharePreflightSummaryCard(
 fun ScreenSharePreflightDialog(
     shareState: ScreenShareManager.ScreenShareState,
     onDismiss: () -> Unit,
-    onRequestMediaProjection: () -> Unit,
-    onOpenVoiceSettings: (() -> Unit)? = null
+    onRequestMediaProjection: () -> Unit
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -461,7 +394,6 @@ fun ScreenSharePreflightDialog(
             shareState = shareState,
             onClose = onDismiss,
             onRequestMediaProjection = onRequestMediaProjection,
-            onOpenVoiceSettings = onOpenVoiceSettings,
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -475,24 +407,12 @@ fun ScreenSharePreflightView(
     shareState: ScreenShareManager.ScreenShareState,
     onClose: () -> Unit,
     onRequestMediaProjection: () -> Unit,
-    onOpenVoiceSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val (snapshot, refreshAll) = rememberScreenSharePreflightSnapshot(shareState)
 
-    var requestedMicOnce by remember { mutableStateOf(false) }
     var requestedNotifOnce by remember { mutableStateOf(false) }
-
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        requestedMicOnce = true
-        if (!granted && shouldOpenSettingsForPermission(context, Manifest.permission.RECORD_AUDIO, true)) {
-            PermissionsManager.openAppSettings(context)
-        }
-        refreshAll()
-    }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -509,15 +429,6 @@ fun ScreenSharePreflightView(
     fun handleItemAction(item: PreflightCheckItem) {
         when (item.id) {
             PreflightCheckId.OVERLAY -> PermissionsManager.requestOverlayPermission(context)
-            PreflightCheckId.MICROPHONE -> {
-                if (PermissionsManager.hasRecordAudioPermission(context)) {
-                    refreshAll()
-                } else if (shouldOpenSettingsForPermission(context, Manifest.permission.RECORD_AUDIO, requestedMicOnce)) {
-                    PermissionsManager.openAppSettings(context)
-                } else {
-                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            }
             PreflightCheckId.NOTIFICATION -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     !AppPreferences.hasNotificationPermission(context)
@@ -530,9 +441,6 @@ fun ScreenSharePreflightView(
                 } else {
                     refreshAll()
                 }
-            }
-            PreflightCheckId.VOICE_MODEL -> {
-                onOpenVoiceSettings?.invoke() ?: refreshAll()
             }
             PreflightCheckId.MEDIA_PROJECTION -> {
                 if (snapshot.canStartMediaProjection) {
@@ -676,7 +584,7 @@ fun ScreenSharePreflightView(
                         Text(
                             text = when {
                                 snapshot.allReadyIncludingProjection ->
-                                    "All required permissions, verified voice model, and screen capture consent are active."
+                                    "All required permissions and screen capture consent are active."
                                 snapshot.canStartMediaProjection ->
                                     "Setup prerequisites complete. Tap Grant Screen Capture below to start MediaProjection."
                                 else ->
@@ -745,16 +653,13 @@ fun ScreenSharePreflightView(
                 }
 
                 snapshot.optionalChecks.forEach { item ->
-                    val isVoiceOptional = item.id == PreflightCheckId.VOICE_MODEL
                     PreflightPermissionCard(
                         item = item,
                         showProgressBar = false,
                         progress = 1f,
                         actionEnabled = true,
-                        secondaryActionLabel = if (isVoiceOptional && onOpenVoiceSettings != null) {
-                            "Voice Studio"
-                        } else null,
-                        onSecondaryAction = onOpenVoiceSettings,
+                        secondaryActionLabel = null,
+                        onSecondaryAction = null,
                         onAction = { handleItemAction(item) }
                     )
                 }
@@ -838,9 +743,7 @@ private fun PreflightPermissionCard(
 ) {
     val icon: ImageVector = when (item.id) {
         PreflightCheckId.OVERLAY -> Icons.Default.Layers
-        PreflightCheckId.MICROPHONE -> Icons.Default.Mic
         PreflightCheckId.NOTIFICATION -> Icons.Default.Notifications
-        PreflightCheckId.VOICE_MODEL -> Icons.Default.RecordVoiceOver
         PreflightCheckId.MEDIA_PROJECTION -> Icons.Default.ScreenShare
         PreflightCheckId.ACCESSIBILITY -> Icons.Default.Accessibility
         PreflightCheckId.USAGE_ACCESS -> Icons.Default.QueryStats

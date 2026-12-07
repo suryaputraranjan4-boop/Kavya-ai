@@ -114,8 +114,8 @@ object ScreenShareManager {
     @Volatile
     private var appContextRef: Context? = null
 
-    private val _voiceConsentRequestTimestamp = MutableStateFlow(0L)
-    val voiceConsentRequestTimestamp: StateFlow<Long> = _voiceConsentRequestTimestamp.asStateFlow()
+    private val _commandConsentRequestTimestamp = MutableStateFlow(0L)
+    val commandConsentRequestTimestamp: StateFlow<Long> = _commandConsentRequestTimestamp.asStateFlow()
 
     fun requestMediaProjectionConsentFromCommand(context: Context) {
         appContextRef = context.applicationContext
@@ -124,7 +124,7 @@ object ScreenShareManager {
             return
         }
         _unifiedSessionState.value = UnifiedJarvisSessionState.PermissionRequired("MEDIA_PROJECTION")
-        _voiceConsentRequestTimestamp.value = System.currentTimeMillis()
+        _commandConsentRequestTimestamp.value = System.currentTimeMillis()
     }
 
     fun setUnifiedStage(stage: UnifiedJarvisSessionState) {

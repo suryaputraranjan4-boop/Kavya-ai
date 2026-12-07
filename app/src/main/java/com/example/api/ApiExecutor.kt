@@ -88,10 +88,10 @@ class ApiExecutor {
             // Hugging Face inference expects raw bytes, not a JSON string. Accept base64
             // payloads (including data URIs); a local URI needs a SAF/content resolver and
             // is rejected rather than being sent as meaningless text.
-            val binaryRequestBody = if (api.apiId == "hf-whisper" || api.apiId == "hf-vit") {
+            val binaryRequestBody = if (api.apiId == "hf-vit") {
                 val input = requestParams.remove("inputs").orEmpty()
                 if (input.isBlank() || input.startsWith("content://", true) || input.startsWith("file://", true)) {
-                    Log.w(TAG, "${api.apiId} requires base64 audio/image bytes; local URI strings are not valid request bodies.")
+                    Log.w(TAG, "${api.apiId} requires base64 image bytes; local URI strings are not valid request bodies.")
                     return@withContext null
                 }
                 val dataUriMime = input.takeIf { it.startsWith("data:", true) }
@@ -104,8 +104,7 @@ class ApiExecutor {
                     Log.w(TAG, "${api.apiId} received an invalid or empty base64 payload.")
                     return@withContext null
                 }
-                val defaultMime = if (api.apiId == "hf-whisper") "audio/wav" else "image/jpeg"
-                val contentType = dataUriMime ?: requestParams.remove("content_type") ?: defaultMime
+                val contentType = dataUriMime ?: requestParams.remove("content_type") ?: "image/jpeg"
                 bytes.toRequestBody(contentType.toMediaType())
             } else {
                 null

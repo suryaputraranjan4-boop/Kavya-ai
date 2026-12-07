@@ -154,8 +154,6 @@ fun AiApiHubScreen(navController: NavController) {
     var isGeminiEditing by remember { mutableStateOf(false) }
     var isGeminiTesting by remember { mutableStateOf(false) }
     var geminiTestResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    var geminiVoiceName by remember { mutableStateOf(AppPreferences.getGeminiVoice(context)) }
-    var activeVoiceEngineId by remember { mutableStateOf(AppPreferences.getSpeechEngine(context)) }
     val effectiveGeminiKey = AppPreferences.getEffectiveApiKey(context)
     val geminiPresetModels = remember {
         com.example.ai.providers.GeminiProvider.VERIFIED_MODELS.map { it.id }
@@ -1105,59 +1103,6 @@ fun AiApiHubScreen(navController: NavController) {
                         }
                     }
                 )
-            }
-
-            item {
-                GlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    backgroundColor = SurfaceGlass.copy(alpha = 0.85f),
-                    borderColor = AccentCyan.copy(alpha = 0.35f)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    "Gemini Voice (Default TTS)",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    "Active voice: $geminiVoiceName • No local download needed",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                    color = TextSecondary
-                                )
-                            }
-                            RoleBadge(
-                                label = if (activeVoiceEngineId == "GEMINI_VOICE") "DEFAULT ACTIVE" else activeVoiceEngineId,
-                                color = if (activeVoiceEngineId == "GEMINI_VOICE") SuccessGreenGlow else AccentCyan
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            com.example.ai.tts.VoiceEngine.GEMINI_PREBUILT_VOICES.take(4).forEach { vName ->
-                                FilterChip(
-                                    selected = geminiVoiceName.equals(vName, ignoreCase = true) && activeVoiceEngineId == "GEMINI_VOICE",
-                                    onClick = {
-                                        geminiVoiceName = vName
-                                        activeVoiceEngineId = com.example.ai.tts.VoiceEngine.GEMINI_VOICE.id
-                                        com.example.ai.tts.VoiceEngineManager.getInstance(context).setGeminiVoiceName(vName)
-                                    },
-                                    label = { Text(vName, fontSize = 11.sp) }
-                                )
-                            }
-                        }
-                    }
-                }
             }
 
             // =========================================================================
@@ -2160,7 +2105,7 @@ private fun OnDeviceModelHubCard(
                         color = TextPrimary
                     )
                     Text(
-                        text = "Voice (Kokoro-82M) • 12 Visualization Technologies • Advanced Vision",
+                        text = "12 Visualization Technologies • Advanced On-Device Vision",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                         color = TextSecondary
                     )
@@ -2187,34 +2132,7 @@ private fun OnDeviceModelHubCard(
 
             HorizontalDivider(color = OutlineVariant.copy(alpha = 0.45f))
 
-            // 1. Speech Recognition (On-Device Whisper Tiny ONNX)
-            val speechDescriptors = ModelCatalog.getSpeechRecognitionDescriptors()
-            if (speechDescriptors.isNotEmpty()) {
-                Text(
-                    text = "Offline Speech Recognition (ASR)",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = AccentCyan
-                )
-                speechDescriptors.forEach { desc ->
-                    ManagedModelRow(
-                        descriptor = desc,
-                        state = modelStates[desc.manifest.modelId],
-                        selectable = false,
-                        isSelected = false,
-                        onToggleSelect = {},
-                        onStartOrResume = { onStartOrResume(desc.manifest.modelId) },
-                        onPause = { onPause(desc.manifest.modelId) },
-                        onCancel = { onCancel(desc.manifest.modelId) },
-                        onVerify = { onVerify(desc.manifest.modelId) },
-                        onDelete = { onDelete(desc.manifest.modelId) },
-                        onRedownload = { onRedownload(desc.manifest.modelId) }
-                    )
-                }
-            }
-
-            HorizontalDivider(color = OutlineVariant.copy(alpha = 0.45f))
-
-            // 2. Visualization Technology Library (12 Official Technologies in Vision > Tech Library (12))
+            // 1. Visualization Technology Library (12 Official Technologies in Vision > Tech Library (12))
             val cardContext = LocalContext.current
             val techDownloadManager = remember(cardContext) { com.example.vision.VisionTechnologyDownloadManager.getInstance(cardContext) }
             val techStorage by techDownloadManager.storageSummary.collectAsState()

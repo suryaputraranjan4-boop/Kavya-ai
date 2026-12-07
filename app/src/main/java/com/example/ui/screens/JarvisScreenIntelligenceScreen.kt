@@ -66,7 +66,6 @@ fun JarvisScreenIntelligenceScreen(
     val orbState by JarvisOverlayController.orbState.collectAsState()
     val orbConfig by JarvisOverlayController.orbConfig.collectAsState()
     val isOverlayRunning by JarvisOverlayController.isOverlayRunning.collectAsState()
-    val audioAmplitude by JarvisOverlayController.audioAmplitude.collectAsState()
     val transientMotion by JarvisOverlayController.transientMotion.collectAsState()
     val activePlan by JarvisOverlayController.activePlan.collectAsState()
     val isScreenSharing by viewModel.isScreenSharing.collectAsState()
@@ -129,10 +128,6 @@ fun JarvisScreenIntelligenceScreen(
             onRequestMediaProjection = {
                 showPreflightDialog = false
                 launchMediaProjectionConsent()
-            },
-            onOpenVoiceSettings = {
-                showPreflightDialog = false
-                navController.navigate("voice_settings")
             }
         )
     }
@@ -270,7 +265,6 @@ fun JarvisScreenIntelligenceScreen(
                                         JarvisFloatingOrb(
                                             state = orbState,
                                             config = orbConfig,
-                                            amplitude = if (orbState == JarvisOrbState.IDLE) 0.25f else audioAmplitude.coerceAtLeast(0.45f),
                                             transientMotion = transientMotion,
                                             onTap = {
                                                 val nextState = JarvisOrbState.entries[(orbState.ordinal + 1) % JarvisOrbState.entries.size]
@@ -428,7 +422,7 @@ fun JarvisScreenIntelligenceScreen(
                                 if (annotationSteps.size > 1) {
                                     OutlinedButton(
                                         onClick = {
-                                            actionFeedbackBanner = JarvisGuidanceEngine.handleVoiceGuidanceControlCommand(context, "previous")
+                                            actionFeedbackBanner = JarvisGuidanceEngine.handleGuidanceControlCommand(context, "previous")
                                         },
                                         enabled = currentStepIdx > 0,
                                         shape = RoundedCornerShape(10.dp),
@@ -438,7 +432,7 @@ fun JarvisScreenIntelligenceScreen(
                                     }
                                     OutlinedButton(
                                         onClick = {
-                                            actionFeedbackBanner = JarvisGuidanceEngine.handleVoiceGuidanceControlCommand(context, "repeat")
+                                            actionFeedbackBanner = JarvisGuidanceEngine.handleGuidanceControlCommand(context, "repeat")
                                         },
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.weight(1f)
@@ -447,7 +441,7 @@ fun JarvisScreenIntelligenceScreen(
                                     }
                                     OutlinedButton(
                                         onClick = {
-                                            actionFeedbackBanner = JarvisGuidanceEngine.handleVoiceGuidanceControlCommand(context, "next")
+                                            actionFeedbackBanner = JarvisGuidanceEngine.handleGuidanceControlCommand(context, "next")
                                         },
                                         enabled = currentStepIdx < annotationSteps.size - 1,
                                         shape = RoundedCornerShape(10.dp),

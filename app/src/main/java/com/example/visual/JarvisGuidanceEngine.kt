@@ -69,9 +69,6 @@ object JarvisGuidanceEngine {
     @Volatile
     private var lastAppContext: Context? = null
 
-    var externalSpeakCallback: ((String) -> Unit)? = null
-    var externalStopSpeakCallback: (() -> Unit)? = null
-
     fun bindContext(context: Context) {
         lastAppContext = context.applicationContext
     }
@@ -82,8 +79,6 @@ object JarvisGuidanceEngine {
         lastAppContext = null
         _guidanceState.value = JarvisGuidanceState()
         _activeExplanation.value = null
-        externalSpeakCallback = null
-        externalStopSpeakCallback = null
     }
 
     /**
@@ -321,10 +316,10 @@ object JarvisGuidanceEngine {
     }
 
     /**
-     * Handles voice-first step-by-step navigation and explanation-level follow-up commands (Phase 5).
-     * Returns a non-null spoken/chat response when handled as an active JARVIS guidance control command.
+     * Handles step-by-step navigation and explanation-level follow-up commands.
+     * Returns a non-null chat/overlay response when handled as an active JARVIS guidance control command.
      */
-    fun handleVoiceGuidanceControlCommand(context: Context, command: String): String? {
+    fun handleGuidanceControlCommand(context: Context, command: String): String? {
         bindContext(context)
         val lower = command.lowercase(java.util.Locale.ROOT).trim()
         val hasActiveSteps = ExplanationStepController.steps.value.isNotEmpty()
@@ -342,7 +337,6 @@ object JarvisGuidanceEngine {
             if (lower in listOf("repeat", "repeat step", "say again", "phir se", "phir se batao", "dobara", "dobara bolo", "फिर से बताओ")) {
                 val step = ExplanationStepController.currentStep.value
                 if (step != null) {
-                    externalSpeakCallback?.invoke(step.spokenExplanation)
                     return "Step ${step.stepNumber} of ${step.totalSteps}: ${step.spokenExplanation}"
                 }
             }
@@ -389,13 +383,13 @@ object JarvisGuidanceEngine {
     }
 
     /**
-     * Reads and summarizes the visible screen aloud through the AI-authorized screen explanation pipeline.
+     * Summarizes the visible screen text visually through the AI-authorized screen explanation pipeline.
      */
-    fun readCurrentScreenAloud(context: Context) {
+    fun summarizeCurrentScreenText(context: Context) {
         bindContext(context)
         explainActiveScreenAsync(
             context = context,
-            query = "Read and summarize the main text on this screen clearly",
+            query = "Summarize the main visible text on this screen clearly",
             preferredLevel = ScreenSharePresentationLevel.BASIC
         )
     }
@@ -506,7 +500,6 @@ object JarvisGuidanceEngine {
                     com.example.services.ScreenShareManager.setUnifiedStage(
                         com.example.services.ScreenShareManager.UnifiedJarvisSessionState.Error(errMsg)
                     )
-                    externalSpeakCallback?.invoke(errMsg)
                     return@launch
                 }
 
@@ -631,7 +624,6 @@ object JarvisGuidanceEngine {
                                     )
                                 }
                             )
-                            externalSpeakCallback?.invoke(summary.take(320))
                         } else if (ocrSignals.isNotEmpty() || (localVision?.executedModelIds?.isNotEmpty() == true) || initialMap.elements.isNotEmpty()) {
                             val ocrBullets = ocrSignals.take(5).map { "[${it.language.uppercase()}] ${it.text.take(48)}" }
                             val detBullets = localVision?.visionSignals?.take(4)?.map { "${it.label} (${(it.confidence * 100).toInt()}%)" }.orEmpty()
@@ -658,7 +650,6 @@ object JarvisGuidanceEngine {
                                 openFullScreenExplainer = openFullScreenExplainer,
                                 activeFingerprint = activeFingerprint
                             )
-                            externalSpeakCallback?.invoke(localSummary.take(320))
                         } else {
                             JarvisOverlayController.showInlineOverlayError(
                                 title = "AI Visual Analysis Failed",
@@ -667,7 +658,6 @@ object JarvisGuidanceEngine {
                             com.example.services.ScreenShareManager.setUnifiedStage(
                                 com.example.services.ScreenShareManager.UnifiedJarvisSessionState.Error(aiRes.message)
                             )
-                            externalSpeakCallback?.invoke(aiRes.message)
                         }
                     }
                     is com.example.orchestrator.ProviderInvocationResult.Success -> {
@@ -700,7 +690,6 @@ object JarvisGuidanceEngine {
                             summary = summary,
                             appPackage = initialMap.packageName
                         )
-                        externalSpeakCallback?.invoke(summary.take(320))
                     }
                 }
             } catch (cancelled: CancellationException) {

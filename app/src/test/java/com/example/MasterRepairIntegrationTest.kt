@@ -6,8 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import androidx.test.core.app.ApplicationProvider
-import com.example.agent.MicrophoneEngine
-import com.example.agent.VoiceActivityDetector
 import com.example.ai.offline.GemmaModelFormat
 import com.example.ai.offline.GemmaModelManager
 import com.example.ai.offline.ModelCatalog
@@ -17,7 +15,6 @@ import com.example.ai.offline.OfflineStorageProfile
 import com.example.ai.offline.OnDeviceVisionOrchestrator
 import com.example.ai.offline.VisionModelDiagnosticStage
 import com.example.services.ScreenShareManager
-import com.example.utils.SpeechSanitizer
 import com.example.visual.JarvisGuidanceEngine
 import com.example.visual.JarvisIntelligencePlanner
 import com.example.visual.JarvisMode
@@ -40,12 +37,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import kotlin.math.sin
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [33])
 class MasterRepairIntegrationTest {
 
     @get:Rule
@@ -233,161 +227,7 @@ class MasterRepairIntegrationTest {
     }
 
     // =========================================================================
-    // E. MICROPHONE, VAD & SPEECH SANITIZER TESTS (PHASE 7)
-    // =========================================================================
-
-    @Test
-    fun vad_rejectsSilenceClicksBroadbandNoiseAndAcceptsSustainedVoiceSpeech() {
-        var speechStarted = false
-        var speechEnded = false
-        var currentTime = 1_000L
-
-        val vad = VoiceActivityDetector(
-            sampleRate = 16000,
-            speechStartRmsThreshold = 300.0f,
-            speechEndRmsThreshold = 200.0f,
-            minSpeechDurationMs = 100L,
-            silenceDurationMs = 260L
-        )
-        vad.timeProvider = { currentTime }
-        vad.onSpeechStart = { speechStarted = true }
-        vad.onSpeechEnd = { speechEnded = true }
-
-        // 1. Silence frames -> must NOT trigger speech
-        val silenceFrame = ByteArray(640)
-        repeat(10) {
-            currentTime += 20L
-            vad.processFrame(silenceFrame, silenceFrame.size)
-        }
-        assertFalse("Silence must not trigger speech", speechStarted)
-
-        // 2. Impulsive click/pop (1 loud sample spike, rest near 0 -> high crest factor > 4.2) -> must NOT trigger speech
-        val clickFrame = ByteArray(640)
-        ByteBuffer.wrap(clickFrame).order(ByteOrder.LITTLE_ENDIAN).apply {
-            putShort(0, 18000)
-            putShort(2, -18000)
-        }
-        repeat(10) {
-            currentTime += 20L
-            vad.processFrame(clickFrame, clickFrame.size)
-        }
-        assertFalse("Sharp click/pop transients must be rejected by crest-factor filter", speechStarted)
-
-        // 3. High-frequency alternating hiss/noise (ZCR ~ 1.0 > 0.45) -> must NOT trigger speech
-        val hissFrame = ByteArray(640)
-        val hissBuf = ByteBuffer.wrap(hissFrame).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until 320) {
-            hissBuf.putShort(if (i % 2 == 0) 900 else -900)
-        }
-        repeat(10) {
-            currentTime += 20L
-            vad.processFrame(hissFrame, hissFrame.size)
-        }
-        assertFalse("Broadband high-ZCR hiss must be rejected", speechStarted)
-
-        // 4. Natural 250 Hz voice-band harmonic signal -> MUST trigger speech start & end
-        val voiceFrame = ByteArray(640)
-        val voiceBuf = ByteBuffer.wrap(voiceFrame).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until 320) {
-            val sample = (1400.0 * sin(2.0 * Math.PI * 250.0 * i / 16000.0)).toInt().toShort()
-            voiceBuf.putShort(sample)
-        }
-        repeat(12) {
-            currentTime += 20L
-            vad.processFrame(voiceFrame, voiceFrame.size)
-        }
-        assertTrue("Sustained voice-band speech must trigger onSpeechStart", speechStarted)
-
-        repeat(18) {
-            currentTime += 20L
-            vad.processFrame(silenceFrame, silenceFrame.size)
-        }
-        assertTrue("Trailing silence after speech must trigger onSpeechEnd", speechEnded)
-    }
-
-    @Test
-    fun speechSanitizer_rejectsHallucinationsFillersAndDuplicateTranscripts() {
-        // Single-char and noise fillers must sanitize to empty string
-        assertEquals("", SpeechSanitizer.sanitize("a"))
-        assertEquals("", SpeechSanitizer.sanitize("uh"))
-        assertEquals("", SpeechSanitizer.sanitize("hmm"))
-        assertEquals("", SpeechSanitizer.sanitize("..."))
-        assertFalse(SpeechSanitizer.isValidCommandTranscript("uh", 0.9f))
-        assertFalse(SpeechSanitizer.isValidCommandTranscript("open youtube", 0.15f))
-        assertTrue(SpeechSanitizer.isValidCommandTranscript("open youtube", 0.85f))
-
-        // Duplicate transcript suppression within debounce window
-        assertFalse(SpeechSanitizer.isDuplicateTranscript("Open YouTube", "", elapsedMs = 500L))
-        assertTrue(SpeechSanitizer.isDuplicateTranscript("open youtube", "Open YouTube", elapsedMs = 800L))
-        assertFalse(SpeechSanitizer.isDuplicateTranscript("open youtube", "Open YouTube", elapsedMs = 3000L))
-    }
-
-    // =========================================================================
-    // F. WAKE-WORD ("HEY KAVYA") STATE MACHINE TESTS (PHASE 8)
-    // =========================================================================
-
-    @Test
-    fun wakeWord_stateMachineIgnoresNonWakeSpeechAndActivatesOnHeyKavyaAndExecutesInlineCommand() {
-        val engine = MicrophoneEngine.getInstance(context)
-        engine.resetTranscriptDeduplicationForTesting()
-        var dispatchedCommand: String? = null
-        engine.setCommandListener { cmd -> dispatchedCommand = cmd }
-
-        engine.setSleeping(true)
-        assertEquals(MicrophoneEngine.WakeWordAssistantState.SLEEPING_WAKE_WORD_LISTENING, engine.assistantState.value)
-        assertFalse(engine.isAssistantPopupVisible.value)
-
-        // 1. Non-wake speech while sleeping must be ignored
-        dispatchedCommand = null
-        val ignored = engine.processRecognizedTranscript("the weather is sunny today", confidence = 0.92f, nowMs = 10_000L)
-        assertFalse("Non-wake speech must not execute as a command while sleeping", ignored)
-        assertNull(dispatchedCommand)
-        assertEquals(MicrophoneEngine.WakeWordAssistantState.SLEEPING_WAKE_WORD_LISTENING, engine.assistantState.value)
-        assertFalse(engine.isAssistantPopupVisible.value)
-
-        // 2. Saying "Hey Kavya" alone wakes the assistant and opens the popup in COMMAND_LISTENING
-        dispatchedCommand = null
-        val wakeOnly = engine.processRecognizedTranscript("Hey Kavya", confidence = 0.95f, nowMs = 15_000L)
-        assertTrue(wakeOnly)
-        assertEquals("hey kavya", dispatchedCommand)
-        assertEquals(MicrophoneEngine.WakeWordAssistantState.COMMAND_LISTENING, engine.assistantState.value)
-        assertTrue("Assistant activation popup must become visible on wake word", engine.isAssistantPopupVisible.value)
-
-        // Follow-up command while awake is dispatched immediately
-        dispatchedCommand = null
-        val followUpOk = engine.processRecognizedTranscript("Open Settings", confidence = 0.94f, nowMs = 20_000L)
-        assertTrue(followUpOk)
-        assertEquals("Open Settings", dispatchedCommand)
-        assertEquals(MicrophoneEngine.WakeWordAssistantState.PROCESSING, engine.assistantState.value)
-
-        // 3. Sleep command returns assistant to SLEEPING_WAKE_WORD_LISTENING and closes popup
-        dispatchedCommand = null
-        val sleepOk = engine.processRecognizedTranscript("Kavya sleep", confidence = 0.95f, nowMs = 25_000L)
-        assertTrue(sleepOk)
-        assertNull(dispatchedCommand)
-        assertEquals(MicrophoneEngine.WakeWordAssistantState.SLEEPING_WAKE_WORD_LISTENING, engine.assistantState.value)
-        assertFalse(engine.isAssistantPopupVisible.value)
-
-        // 4. Inline wake + command ("Hey Kavya explain this screen") wakes AND dispatches command in one turn
-        dispatchedCommand = null
-        val inlineOk = engine.processRecognizedTranscript("Hey Kavya explain this screen", confidence = 0.96f, nowMs = 30_000L)
-        assertTrue(inlineOk)
-        assertEquals("explain this screen", dispatchedCommand)
-        assertTrue(engine.isAssistantPopupVisible.value)
-        assertEquals(MicrophoneEngine.WakeWordAssistantState.PROCESSING, engine.assistantState.value)
-
-        // 5. Hindi wake phrase ("हे काव्या") also wakes from sleep
-        engine.setSleeping(true)
-        dispatchedCommand = null
-        val hindiWakeOk = engine.processRecognizedTranscript("हे काव्या यूट्यूब खोलो", confidence = 0.93f, nowMs = 35_000L)
-        assertTrue(hindiWakeOk)
-        assertEquals("यूट्यूब खोलो", dispatchedCommand)
-
-        engine.setSleeping(false)
-    }
-
-    // =========================================================================
-    // G. JARVIS EXPLANATION MODE & COORDINATE MAPPING TESTS (PHASES 9 & 10)
+    // E. JARVIS EXPLANATION MODE & COORDINATE MAPPING TESTS (PHASES 9 & 10)
     // =========================================================================
 
     @Test
@@ -452,24 +292,8 @@ class MasterRepairIntegrationTest {
     }
 
     // =========================================================================
-    // H. VOICE PRIVACY CONSENT, PARTIAL CLEANUP & FLORENCE-2 HONEST FAILURE
+    // F. FLORENCE-2 HONEST FAILURE
     // =========================================================================
-
-    @Test
-    fun chatterbox_referenceVoiceUploadRequiresExplicitConsentAndDeleteCleansPartFiles() = runBlocking {
-        com.example.utils.AppPreferences.setChatterboxVoiceUploadConsented(context, false)
-        assertFalse(com.example.utils.AppPreferences.isChatterboxVoiceUploadConsented(context))
-
-        com.example.utils.AppPreferences.setChatterboxBackendUrl(context, "http://127.0.0.1:8004")
-        val client = com.example.ai.ChatterboxTtsClient(context)
-        val result = client.synthesize(
-            text = "नमस्ते काव्या",
-            referenceAudioBytes = ByteArray(64) { 0x1A }
-        )
-        assertTrue("Unconsented voice reference upload must fail explicitly", result is com.example.ai.ChatterboxResult.Error)
-        val errMsg = (result as com.example.ai.ChatterboxResult.Error).message
-        assertTrue("Error must cite VOICE_UPLOAD_CONSENT_REQUIRED", errMsg.contains("VOICE_UPLOAD_CONSENT_REQUIRED"))
-    }
 
     @Test
     fun florence2_unloadedSessionFailsHonestlyWithoutFabricatedGridBoxes() = runBlocking {

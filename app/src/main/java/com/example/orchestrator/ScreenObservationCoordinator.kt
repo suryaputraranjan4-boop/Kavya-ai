@@ -231,7 +231,7 @@ object ScreenObservationCoordinator {
             }
         }
 
-        // 3. Fallback to official Android VoiceInteractionSession OS assist screenshot (if captured within 10s)
+        // 3. Fallback to cached OS assist screenshot (if captured within 10s)
         if (capturedBitmap == null) {
             val assistBytes = assistScreenshotJpeg
             if (assistBytes != null && assistBytes.isNotEmpty() &&

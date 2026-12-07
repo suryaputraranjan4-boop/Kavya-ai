@@ -138,7 +138,6 @@ dependencies {
   implementation(libs.retrofit.converter.serialization)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.mediapipe.tasks.genai)
-  implementation(libs.mediapipe.tasks.audio)
   implementation(libs.mlkit.text.recognition)
   implementation(libs.mlkit.text.recognition.devanagari)
   implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")

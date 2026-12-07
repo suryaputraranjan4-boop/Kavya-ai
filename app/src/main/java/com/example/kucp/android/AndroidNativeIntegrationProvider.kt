@@ -157,7 +157,7 @@ object AndroidNativeIntegrationProvider {
             toolId = "$CONNECTOR_ID:android_system_capabilities",
             connectorId = CONNECTOR_ID,
             name = "android_system_capabilities",
-            description = "Checks permission status for Contacts, Microphone, Camera, Accessibility, Notifications, Usage Stats, and Overlay.",
+            description = "Checks permission status for Contacts, Camera, Accessibility, Notifications, Usage Stats, and Overlay.",
             protocol = ConnectorProtocol.ANDROID_NATIVE,
             methodOrOperation = "QUERY",
             riskLevel = ToolRiskLevel.LOW,
@@ -168,7 +168,6 @@ object AndroidNativeIntegrationProvider {
     fun inspectPermissionsMatrix(context: Context): List<AndroidCapabilityPermissionStatus> {
         val hasContacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         val hasCamera = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        val hasAudio = PermissionsManager.hasRecordAudioPermission(context)
         val hasCall = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         val hasA11y = PermissionsManager.isAccessibilityServiceEnabled(context, KavyaAccessibilityService::class.java)
         val hasNotif = PermissionsManager.hasNotificationListenerPermission(context)
@@ -178,7 +177,6 @@ object AndroidNativeIntegrationProvider {
         return listOf(
             AndroidCapabilityPermissionStatus("contacts", "Contacts Access", Manifest.permission.READ_CONTACTS, hasContacts, "Grant Contacts permission in Android App Settings or Permissions screen."),
             AndroidCapabilityPermissionStatus("camera", "Camera & Vision", Manifest.permission.CAMERA, hasCamera, "Grant Camera permission for live visual capture."),
-            AndroidCapabilityPermissionStatus("mic", "Microphone Audio", Manifest.permission.RECORD_AUDIO, hasAudio, "Grant Microphone permission for voice interaction."),
             AndroidCapabilityPermissionStatus("call", "Direct Call (Optional)", Manifest.permission.CALL_PHONE, hasCall, "Action Dialer works without CALL_PHONE; direct calling requires Phone permission."),
             AndroidCapabilityPermissionStatus("a11y", "UI Accessibility Control", "KavyaAccessibilityService", hasA11y, "Enable Kavya in Android Accessibility Settings."),
             AndroidCapabilityPermissionStatus("notif", "Notification Listener", "NotificationListenerService", hasNotif, "Enable Kavya under Notification Access."),

@@ -16,8 +16,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,9 +35,7 @@ fun ChatBar(
     onSend: (String) -> Unit,
     onPlusClick: () -> Unit,
     modifier: Modifier = Modifier,
-    placeholderText: String = "Message Kavya...",
-    onMicClick: (() -> Unit)? = null,
-    isMicListening: Boolean = false
+    placeholderText: String = "Message Kavya..."
 ) {
     var text by remember { mutableStateOf("") }
     val pillShape = RoundedCornerShape(28.dp)
@@ -133,11 +129,9 @@ fun ChatBar(
                 if (isTyping) {
                     onSend(text)
                     text = ""
-                } else {
-                    onMicClick?.invoke()
                 }
             },
-            enabled = isTyping || onMicClick != null,
+            enabled = isTyping,
             interactionSource = interactionSource,
             modifier = Modifier
                 .size(44.dp)
@@ -151,29 +145,20 @@ fun ChatBar(
                     .background(
                         if (isTyping) {
                             Brush.linearGradient(listOf(Primary, PrimaryLight))
-                        } else if (isMicListening) {
-                            Brush.linearGradient(listOf(SuccessGreen, AccentCyan))
                         } else {
                             Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x14FFFFFF)))
                         }
                     )
                     .border(
                         1.dp,
-                        if (isTyping || isMicListening) Color(0x55FFFFFF) else Color(0x2EFFFFFF),
+                        if (isTyping) Color(0x55FFFFFF) else Color(0x2EFFFFFF),
                         CircleShape
                     )
             ) {
-                val icon = if (isTyping) {
-                    Icons.AutoMirrored.Filled.Send
-                } else if (isMicListening) {
-                    Icons.Default.Mic
-                } else {
-                    Icons.Default.MicOff
-                }
                 Icon(
-                    imageVector = icon,
-                    contentDescription = if (isTyping) "Send message" else "Voice input",
-                    tint = if (isTyping || isMicListening) Color.White else TextSecondary,
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send message",
+                    tint = if (isTyping) Color.White else TextSecondary,
                     modifier = Modifier.size(18.dp)
                 )
             }

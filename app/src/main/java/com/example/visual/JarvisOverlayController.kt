@@ -73,9 +73,6 @@ object JarvisOverlayController {
     private val _screenPreviewBitmap = MutableStateFlow<Bitmap?>(null)
     val screenPreviewBitmap: StateFlow<Bitmap?> = _screenPreviewBitmap.asStateFlow()
 
-    private val _audioAmplitude = MutableStateFlow(0f)
-    val audioAmplitude: StateFlow<Float> = _audioAmplitude.asStateFlow()
-
     private val _activeExplanationLevel = MutableStateFlow(ScreenSharePresentationLevel.STANDARD)
     val activeExplanationLevel: StateFlow<ScreenSharePresentationLevel> = _activeExplanationLevel.asStateFlow()
 
@@ -224,11 +221,10 @@ object JarvisOverlayController {
     }
 
     /**
-     * Synchronizes Orb animation state cleanly from the single-AudioRecord microphone state.
+     * Synchronizes Orb animation state cleanly from the assistant activity state.
      */
-    fun syncWithMicrophoneState(
-        micState: com.example.voice.KavyaMicrophoneEngine.EngineState,
-        voiceState: com.example.ui.components.VoiceState,
+    fun syncWithAssistantState(
+        assistantState: com.example.ui.components.AssistantActivityState,
         isScreenSharingActive: Boolean
     ) {
         if (_isTestShowcaseRunning.value) return
@@ -236,17 +232,11 @@ object JarvisOverlayController {
         if (currentOrb == JarvisOrbState.EXPLAINING || currentOrb == JarvisOrbState.GUIDING) return
 
         val resolved = when {
-            voiceState == com.example.ui.components.VoiceState.SPEAKING -> JarvisOrbState.SPEAKING
-            voiceState == com.example.ui.components.VoiceState.THINKING -> JarvisOrbState.THINKING
-            voiceState == com.example.ui.components.VoiceState.EXECUTING -> JarvisOrbState.WORKING
-            voiceState == com.example.ui.components.VoiceState.ERROR -> JarvisOrbState.ERROR
-            micState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_STARTING -> JarvisOrbState.CONNECTING
-            micState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_PROCESSING -> JarvisOrbState.PROCESSING
-            micState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_SPEECH_DETECTED ||
-                micState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_ACTIVE ||
-                micState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_LISTENING ||
-                voiceState == com.example.ui.components.VoiceState.UNDERSTANDING -> JarvisOrbState.LISTENING
-            micState == com.example.voice.KavyaMicrophoneEngine.EngineState.MIC_ERROR -> JarvisOrbState.ERROR
+            assistantState == com.example.ui.components.AssistantActivityState.RESPONDING -> JarvisOrbState.EXPLAINING
+            assistantState == com.example.ui.components.AssistantActivityState.THINKING -> JarvisOrbState.THINKING
+            assistantState == com.example.ui.components.AssistantActivityState.EXECUTING -> JarvisOrbState.WORKING
+            assistantState == com.example.ui.components.AssistantActivityState.UNDERSTANDING -> JarvisOrbState.PROCESSING
+            assistantState == com.example.ui.components.AssistantActivityState.ERROR -> JarvisOrbState.ERROR
             isScreenSharingActive -> JarvisOrbState.SCREEN_SHARE_ACTIVE
             else -> JarvisOrbState.IDLE
         }
@@ -417,10 +407,9 @@ object JarvisOverlayController {
 
         val sequence = listOf(
             JarvisOrbState.CONNECTING,
-            JarvisOrbState.LISTENING,
             JarvisOrbState.THINKING,
             JarvisOrbState.PROCESSING,
-            JarvisOrbState.SPEAKING,
+            JarvisOrbState.EXPLAINING,
             JarvisOrbState.SCREEN_SHARE_ACTIVE,
             JarvisOrbState.GUIDING,
             JarvisOrbState.SUCCESS,
@@ -430,15 +419,9 @@ object JarvisOverlayController {
             try {
                 for (state in sequence) {
                     _orbState.value = state
-                    _audioAmplitude.value = when (state) {
-                        JarvisOrbState.LISTENING -> 0.55f
-                        JarvisOrbState.SPEAKING -> 0.78f
-                        else -> 0f
-                    }
                     delay(stepDelayMs)
                 }
             } finally {
-                _audioAmplitude.value = 0f
                 _isTestShowcaseRunning.value = false
                 setOrbExpanded(false)
             }
@@ -486,13 +469,6 @@ object JarvisOverlayController {
 
     fun setOrbConfig(config: JarvisOrbConfig) {
         _orbConfig.value = config
-    }
-
-    fun setAudioAmplitude(amplitude: Float) {
-        val clamped = amplitude.coerceIn(0f, 1f)
-        if (kotlin.math.abs(_audioAmplitude.value - clamped) >= 0.015f || clamped == 0f) {
-            _audioAmplitude.value = clamped
-        }
     }
 
     internal fun setActiveStepInstruction(instruction: VisualInstruction) {
@@ -569,9 +545,6 @@ object JarvisOverlayController {
         }
 
         // Populate ExplanationStepController from plan instructions when valid bounds exist.
-        // CRITICAL FIX (Phase 11): When validInstructions is empty (e.g. a general screen explanation card),
-        // do NOT call ExplanationStepController.clear() because clear() invokes onStopSpeaking and kills
-        // the active voice narration! Instead only clear step pointers without stopping speech.
         val validInstructions = plan.instructions.filter { it.bounds != null && it.bounds.width() > 0 && it.bounds.height() > 0 }
         val isGuidanceMode = plan.mode == JarvisMode.SHOWS_YOU_HOW
         if (validInstructions.isNotEmpty()) {

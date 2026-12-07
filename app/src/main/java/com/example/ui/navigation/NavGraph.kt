@@ -45,7 +45,6 @@ fun AppNavGraph(
         // Settings Sub-screens
         composable("permissions") { PermissionsScreen(navController) }
         composable("appearance") { AppearanceScreen(navController) }
-        composable("voice_settings") { VoiceSettingsScreen(navController, viewModel) }
         composable("screenshare") { ScreenShareScreen(navController, viewModel) }
         composable("language") { LanguageScreen(navController) }
         composable("privacy") { PrivacyScreen(navController, viewModel) }

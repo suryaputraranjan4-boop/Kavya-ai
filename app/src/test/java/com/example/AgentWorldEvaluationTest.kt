@@ -3,9 +3,6 @@ package com.example
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.agent.*
-import com.example.ai.BargeInController
-import com.example.ai.BargeInState
-import com.example.ai.GeminiAudioPlayer
 import com.example.data.*
 import com.example.scheduler.SchedulerEngine
 import com.example.skills.*
@@ -174,27 +171,6 @@ class AgentWorldEvaluationTest {
 
         val verdict = if (stopOk && rukoOk && sleepOk) TestVerdict.PASS else TestVerdict.FAIL
         logVerdict(10, "Immediate Stop and Sleep interruption", verdict)
-    }
-
-    // 11. Voice Priority and Barge-In
-    @Test
-    fun test11_VoicePriorityBargeIn() {
-        val player = GeminiAudioPlayer(context)
-        var bargeInDetected = false
-        val controller = BargeInController(player) {
-            bargeInDetected = true
-        }
-
-        controller.onSpeakingStarted()
-        assertEquals(BargeInState.SPEAKING, controller.state.value)
-
-        // User interrupts while Kavya is speaking
-        controller.onUserInterrupted()
-
-        val verdict = if (bargeInDetected && !player.isSpeaking()) {
-            TestVerdict.PASS
-        } else TestVerdict.FAIL
-        logVerdict(11, "User Priority Interruption", verdict, "State=${controller.state.value}")
     }
 
     // 12. Persistent Memory and Recall

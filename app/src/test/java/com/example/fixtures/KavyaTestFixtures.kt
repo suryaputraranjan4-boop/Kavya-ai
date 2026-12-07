@@ -2,7 +2,6 @@ package com.example.fixtures
 
 import android.graphics.Rect
 import com.example.ai.AiErrorCategory
-import com.example.ai.VoiceInputErrorCategory
 import com.example.visual.UnifiedUIElement
 import com.example.visual.SignalSource
 import com.example.visual.InputFieldRole

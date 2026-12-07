@@ -28,13 +28,9 @@ object AppPreferences {
     private const val KEY_HUGGINGFACE_MODEL = "key_huggingface_model"
     private const val KEY_AI_PROVIDER = "key_ai_provider"
     private const val KEY_OPENROUTER_MODEL = "key_openrouter_model"
-    private const val KEY_VOICE_PITCH = "key_voice_pitch"
-    private const val KEY_VOICE_SPEED = "key_voice_speed"
-    private const val KEY_VOICE_PERSONA = "key_voice_persona"
     private const val KEY_THEME = "key_app_theme"
     private const val KEY_LANGUAGE = "key_app_language"
     private const val KEY_OFFLINE_FALLBACK = "key_offline_fallback"
-    private const val KEY_GEMINI_VOICE = "key_gemini_voice"
     private const val KEY_PROACTIVE_MODE = "key_proactive_mode"
     private const val KEY_SCREEN_AWARENESS = "key_screen_awareness"
     private const val KEY_PROACTIVE_FREQUENCY = "key_proactive_frequency"
@@ -49,7 +45,6 @@ object AppPreferences {
     private const val KEY_MAPS_SCRAPER_PROXY_HOST = "key_maps_scraper_proxy_host"
     private const val KEY_MAPS_SCRAPER_PROXY_PORT = "key_maps_scraper_proxy_port"
     private const val KEY_OKF_MEMORY_ENABLED = "key_okf_memory_enabled"
-    private const val KEY_MIC_ENABLED = "key_kavya_mic_enabled"
     private const val PREFIX_PROVIDER_STATUS = "provider_status_"
     private const val PREFIX_PROVIDER_COUNT = "provider_count_"
     private const val PREFIX_PROVIDER_LAST_SUCCESS = "provider_last_success_"
@@ -59,12 +54,53 @@ object AppPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    fun isMicEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_MIC_ENABLED, true)
-    }
+    /**
+     * Targeted cleanup of obsolete legacy voice/microphone preference keys, Chatterbox secret,
+     * Voice Studio profile preferences, and local voice sample files.
+     * Preserves all unrelated API keys, user settings, chat history, and memories.
+     */
+    fun cleanupLegacyVoiceData(context: Context) {
+        val obsoleteKeys = listOf(
+            "key_voice_pitch",
+            "key_voice_speed",
+            "key_voice_persona",
+            "key_gemini_voice",
+            "key_kavya_mic_enabled",
+            "key_background_voice_enabled",
+            "key_chatterbox_backend_url",
+            "key_chatterbox_auth_token",
+            "key_chatterbox_voice_upload_consented",
+            "key_active_voice_profile_id",
+            "key_speech_engine",
+            "key_continuous_listening",
+            "key_kokoro_variant",
+            "key_kokoro_hindi_voice",
+            "key_kokoro_english_voice",
+            "key_kokoro_lang_mode"
+        )
+        val editor = getPrefs(context).edit()
+        obsoleteKeys.forEach { editor.remove(it) }
+        editor.apply()
 
-    fun setMicEnabled(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_MIC_ENABLED, enabled).apply()
+        runCatching {
+            com.example.security.SecureStorage.clearSecret(context, "chatterbox_auth_token")
+        }
+        listOf("kavya_voice_profiles_prefs", "kavya_voice_profiles_store").forEach { prefName ->
+            runCatching {
+                context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .apply()
+            }
+        }
+        listOf("voice_studio_samples", "chatterbox_models").forEach { dirName ->
+            runCatching {
+                val dir = java.io.File(context.filesDir, dirName)
+                if (dir.exists()) {
+                    dir.deleteRecursively()
+                }
+            }
+        }
     }
 
     fun isProactiveModeEnabled(context: Context): Boolean {
@@ -105,38 +141,6 @@ object AppPreferences {
 
     fun setProactiveEngagementScore(context: Context, score: Float) {
         getPrefs(context).edit().putFloat(KEY_PROACTIVE_ENGAGEMENT_SCORE, score.coerceIn(0.2f, 2.5f)).apply()
-    }
-
-    fun getGeminiVoice(context: Context): String {
-        return getPrefs(context).getString(KEY_GEMINI_VOICE, "Kore") ?: "Kore"
-    }
-
-    fun setGeminiVoice(context: Context, voiceName: String) {
-        getPrefs(context).edit().putString(KEY_GEMINI_VOICE, voiceName).apply()
-    }
-
-    fun getVoicePitch(context: Context): Float {
-        return getPrefs(context).getFloat(KEY_VOICE_PITCH, 1.14f).coerceIn(0.95f, 1.25f)
-    }
-
-    fun setVoicePitch(context: Context, pitch: Float) {
-        getPrefs(context).edit().putFloat(KEY_VOICE_PITCH, pitch.coerceIn(0.95f, 1.25f)).apply()
-    }
-
-    fun getVoiceSpeed(context: Context): Float {
-        return getPrefs(context).getFloat(KEY_VOICE_SPEED, 1.02f).coerceIn(0.80f, 1.25f)
-    }
-
-    fun setVoiceSpeed(context: Context, speed: Float) {
-        getPrefs(context).edit().putFloat(KEY_VOICE_SPEED, speed.coerceIn(0.80f, 1.25f)).apply()
-    }
-
-    fun getVoicePersona(context: Context): String {
-        return getPrefs(context).getString(KEY_VOICE_PERSONA, "Sweet Anime Hindi Female") ?: "Sweet Anime Hindi Female"
-    }
-
-    fun setVoicePersona(context: Context, persona: String) {
-        getPrefs(context).edit().putString(KEY_VOICE_PERSONA, persona).apply()
     }
 
     fun getSelectedTheme(context: Context): String {
@@ -911,15 +915,11 @@ object AppPreferences {
         getPrefs(context).edit().putFloat(KEY_CONFIDENCE_THRESHOLD, threshold).apply()
     }
 
-    private const val KEY_BACKGROUND_VOICE_ENABLED = "key_background_voice_enabled"
     private const val KEY_WAKE_GESTURE_ENABLED = "key_wake_gesture_enabled"
     private const val KEY_SLEEP_GESTURE_ENABLED = "key_sleep_gesture_enabled"
     private const val KEY_WAKE_SENSITIVITY = "key_wake_sensitivity"
     private const val KEY_SLEEP_SENSITIVITY = "key_sleep_sensitivity"
     private const val KEY_KAVYA_STATE = "key_kavya_state"
-
-    fun isBackgroundVoiceEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_BACKGROUND_VOICE_ENABLED, true)
-    fun setBackgroundVoiceEnabled(context: Context, enabled: Boolean) = getPrefs(context).edit().putBoolean(KEY_BACKGROUND_VOICE_ENABLED, enabled).apply()
 
     fun isWakeGestureEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_WAKE_GESTURE_ENABLED, true)
     fun setWakeGestureEnabled(context: Context, enabled: Boolean) = getPrefs(context).edit().putBoolean(KEY_WAKE_GESTURE_ENABLED, enabled).apply()
@@ -950,55 +950,6 @@ object AppPreferences {
     fun isObsidianAutoSyncEnabled(context: Context): Boolean = getPrefs(context).getBoolean(KEY_OBSIDIAN_AUTO_SYNC, true)
     fun setObsidianAutoSyncEnabled(context: Context, enabled: Boolean) = getPrefs(context).edit().putBoolean(KEY_OBSIDIAN_AUTO_SYNC, enabled).apply()
 
-    // Chatterbox Hindi & Voice Studio Preferences
-    private const val KEY_CHATTERBOX_BACKEND_URL = "key_chatterbox_backend_url"
-    private const val KEY_CHATTERBOX_AUTH_TOKEN = "key_chatterbox_auth_token"
-    private const val KEY_CHATTERBOX_VOICE_UPLOAD_CONSENTED = "key_chatterbox_voice_upload_consented"
-    private const val KEY_ACTIVE_VOICE_PROFILE_ID = "key_active_voice_profile_id"
-    private const val KEY_SPEECH_ENGINE = "key_speech_engine"
-
-    fun getChatterboxBackendUrl(context: Context): String {
-        // 10.0.2.2 is emulator-only and cannot reach a server from a physical phone.
-        val saved = getPrefs(context).getString(KEY_CHATTERBOX_BACKEND_URL, "").orEmpty()
-        return saved.takeUnless { it.contains("10.0.2.2") } ?: ""
-    }
-
-    fun setChatterboxBackendUrl(context: Context, url: String) {
-        getPrefs(context).edit().putString(KEY_CHATTERBOX_BACKEND_URL, url.trim()).apply()
-    }
-
-    fun getChatterboxAuthToken(context: Context): String {
-        return com.example.security.SecureStorage.getSecret(context, "chatterbox_auth_token")
-    }
-
-    fun setChatterboxAuthToken(context: Context, token: String) {
-        com.example.security.SecureStorage.saveSecret(context, "chatterbox_auth_token", token.trim())
-    }
-
-    fun isChatterboxVoiceUploadConsented(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_CHATTERBOX_VOICE_UPLOAD_CONSENTED, false)
-    }
-
-    fun setChatterboxVoiceUploadConsented(context: Context, consented: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_CHATTERBOX_VOICE_UPLOAD_CONSENTED, consented).apply()
-    }
-
-    fun getActiveVoiceProfileId(context: Context): String {
-        return getPrefs(context).getString(KEY_ACTIVE_VOICE_PROFILE_ID, "default_kavya_hindi") ?: "default_kavya_hindi"
-    }
-
-    fun setActiveVoiceProfileId(context: Context, profileId: String) {
-        getPrefs(context).edit().putString(KEY_ACTIVE_VOICE_PROFILE_ID, profileId).apply()
-    }
-
-    fun getSpeechEngine(context: Context): String {
-        return getPrefs(context).getString(KEY_SPEECH_ENGINE, "GEMINI_VOICE") ?: "GEMINI_VOICE"
-    }
-
-    fun setSpeechEngine(context: Context, engine: String) {
-        getPrefs(context).edit().putString(KEY_SPEECH_ENGINE, engine).apply()
-    }
-
     fun getScreenPresentationLevel(context: Context): String {
         return getPrefs(context).getString("key_screen_presentation_level", "STANDARD") ?: "STANDARD"
     }
@@ -1014,7 +965,6 @@ object AppPreferences {
     private const val KEY_ORB_THEME = "key_orb_theme"
     private const val KEY_ORB_CURSOR_STYLE = "key_orb_cursor_style"
     private const val KEY_REDUCED_MOTION = "key_reduced_motion"
-    private const val KEY_CONTINUOUS_LISTENING = "key_continuous_listening"
     private const val KEY_SCREEN_SHARE_QUALITY_MODE = "key_screen_share_quality_mode"
 
     fun isFloatingOrbEnabled(context: Context): Boolean {
@@ -1065,14 +1015,6 @@ object AppPreferences {
         getPrefs(context).edit().putBoolean(KEY_REDUCED_MOTION, enabled).apply()
     }
 
-    fun isContinuousListeningEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_CONTINUOUS_LISTENING, true)
-    }
-
-    fun setContinuousListeningEnabled(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_CONTINUOUS_LISTENING, enabled).apply()
-    }
-
     fun getScreenShareQualityMode(context: Context): String {
         return getPrefs(context).getString(KEY_SCREEN_SHARE_QUALITY_MODE, "AUTO") ?: "AUTO"
     }
@@ -1081,52 +1023,7 @@ object AppPreferences {
         getPrefs(context).edit().putString(KEY_SCREEN_SHARE_QUALITY_MODE, mode).apply()
     }
 
-    // Kokoro-82M Bilingual Hindi + English Voice Preferences (Female Voices)
-    private const val KEY_KOKORO_VARIANT = "key_kokoro_variant"
-    private const val KEY_KOKORO_HINDI_VOICE = "key_kokoro_hindi_voice"
-    private const val KEY_KOKORO_ENGLISH_VOICE = "key_kokoro_english_voice"
-    private const val KEY_KOKORO_LANG_MODE = "key_kokoro_lang_mode"
     private const val KEY_APPROVED_VISION_MODELS = "key_approved_lightweight_vision_models"
-
-    fun getKokoroVariant(context: Context): String {
-        return getPrefs(context).getString(KEY_KOKORO_VARIANT, "AUTO") ?: "AUTO"
-    }
-
-    fun setKokoroVariant(context: Context, variant: String) {
-        getPrefs(context).edit().putString(KEY_KOKORO_VARIANT, variant).apply()
-    }
-
-    fun getKokoroHindiVoice(context: Context): String {
-        val voice = getPrefs(context).getString(KEY_KOKORO_HINDI_VOICE, "hf_alpha") ?: "hf_alpha"
-        return if (voice == "hf_alpha" || voice == "hf_beta") voice else "hf_alpha"
-    }
-
-    fun setKokoroHindiVoice(context: Context, voiceId: String) {
-        val safe = if (voiceId == "hf_alpha" || voiceId == "hf_beta") voiceId else "hf_alpha"
-        getPrefs(context).edit().putString(KEY_KOKORO_HINDI_VOICE, safe).apply()
-    }
-
-    fun getKokoroEnglishVoice(context: Context): String {
-        val allowed = setOf(
-            "af_heart", "af_bella", "af_nova", "af_aoede", "af_alloy",
-            "af_jessica", "af_kore", "af_nicole", "af_river", "af_sarah", "af_sky",
-            "bf_emma", "bf_alice", "bf_isabella", "bf_lily"
-        )
-        val voice = getPrefs(context).getString(KEY_KOKORO_ENGLISH_VOICE, "af_heart") ?: "af_heart"
-        return if (voice in allowed) voice else "af_heart"
-    }
-
-    fun setKokoroEnglishVoice(context: Context, voiceId: String) {
-        getPrefs(context).edit().putString(KEY_KOKORO_ENGLISH_VOICE, voiceId).apply()
-    }
-
-    fun getKokoroLanguageMode(context: Context): String {
-        return getPrefs(context).getString(KEY_KOKORO_LANG_MODE, "AUTO_HINDI_ENGLISH") ?: "AUTO_HINDI_ENGLISH"
-    }
-
-    fun setKokoroLanguageMode(context: Context, mode: String) {
-        getPrefs(context).edit().putString(KEY_KOKORO_LANG_MODE, mode).apply()
-    }
 
     fun getApprovedLightweightVisionModels(context: Context): Set<String> {
         return getPrefs(context).getStringSet(KEY_APPROVED_VISION_MODELS, emptySet())?.toSet() ?: emptySet()

@@ -43,16 +43,12 @@ fun SettingsScreen(navController: NavController) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                SettingsSectionHeader("Companion & Voice")
+                SettingsSectionHeader("Companion")
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
                     backgroundColor = SurfaceGlass.copy(alpha = 0.80f)
                 ) {
-                    SettingRow("Voice & AI Persona", "Gemini Voice, offline System TTS & pacing", Icons.Default.RecordVoiceOver, Primary) {
-                        navController.navigate("voice_settings")
-                    }
-                    HorizontalDivider(color = OutlineVariant, modifier = Modifier.padding(vertical = 4.dp))
                     SettingRow("Proactive Conversation", "Natural follow-ups, screen context & silence rules", Icons.Default.ChatBubble, AccentCyan) {
                         navController.navigate("proactive_settings")
                     }
@@ -70,7 +66,7 @@ fun SettingsScreen(navController: NavController) {
                         navController.navigate("ai_api_hub")
                     }
                     HorizontalDivider(color = OutlineVariant, modifier = Modifier.padding(vertical = 4.dp))
-                    SettingRow("Permissions & Service Status", "Accessibility, overlay & audio permissions", Icons.Default.Security, SuccessGreen) {
+                    SettingRow("Permissions & Service Status", "Accessibility, overlay & notification permissions", Icons.Default.Security, SuccessGreen) {
                         navController.navigate("permissions")
                     }
                     HorizontalDivider(color = OutlineVariant, modifier = Modifier.padding(vertical = 4.dp))
@@ -111,7 +107,7 @@ fun SettingsScreen(navController: NavController) {
                         navController.navigate("appearance")
                     }
                     HorizontalDivider(color = OutlineVariant, modifier = Modifier.padding(vertical = 4.dp))
-                    SettingRow("Language", "Voice & interface language settings", Icons.Default.Language, TextSecondary) {
+                    SettingRow("Language", "Chat & interface language settings", Icons.Default.Language, TextSecondary) {
                         navController.navigate("language")
                     }
                     HorizontalDivider(color = OutlineVariant, modifier = Modifier.padding(vertical = 4.dp))
@@ -242,7 +238,7 @@ fun LanguageScreen(navController: NavController) {
     SimpleScreen("Language", navController) {
         LazyColumn(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Text("Voice & Interface Language", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = TextSecondary)
+                Text("Chat & Interface Language", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = TextSecondary)
             }
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -283,8 +279,8 @@ fun LanguageScreen(navController: NavController) {
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column {
-                                Text("English (Indian Accent)", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                Text("English responses with Indian prosody", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text("English", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text("Clear English text responses", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                             RadioButton(
                                 selected = selectedLang == "en",
@@ -470,7 +466,7 @@ fun AdvancedScreen(navController: NavController) {
                         Text("Strict Offline Privacy Mode", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            "Blocks all outbound AI, cloud TTS, and model download requests. Forces on-device inference and Android System TTS.",
+                            "Blocks all outbound AI and model download requests. Forces on-device inference only.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -630,7 +626,7 @@ fun ProactiveSettingsScreen(navController: NavController, viewModel: KavyaViewMo
                                     Text(freq.displayName, color = TextPrimary, fontWeight = FontWeight.SemiBold)
                                     Text(
                                         when (freq) {
-                                            com.example.proactive.ProactiveFrequency.QUIET -> "Speaks less, high patience, only high-relevance moments."
+                                            com.example.proactive.ProactiveFrequency.QUIET -> "Fewer proactive messages, high patience, only high-relevance moments."
                                             com.example.proactive.ProactiveFrequency.BALANCED -> "Standard natural conversation pacing."
                                             com.example.proactive.ProactiveFrequency.CHATTY -> "Lively, frequent follow-ups and active participation."
                                         },
@@ -730,20 +726,20 @@ fun HelpSupportScreen(navController: NavController) {
                         color = TextPrimary
                     )
                     Text(
-                        text = "Kavya is a voice-enabled, multimodal Android assistant supporting Gemini, OpenRouter, on-device GGUF/ONNX models, and live screen perception.",
+                        text = "Kavya is a multimodal Android assistant supporting Gemini, OpenRouter, on-device GGUF/ONNX models, and live screen perception.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
                 }
             }
 
-            SettingsSectionHeader("Supported Voice Commands")
+            SettingsSectionHeader("Supported Chat & Screen Commands")
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("• \"Hey Kavya\" / \"Wake up\": Wakes microphone listening.", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                    Text("• \"Sleep Kavya\" / \"So jao\": Puts voice assistant to sleep.", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                    Text("• \"Stop Kavya\" / \"Ruko\": Emergency voice stop.", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                    Text("• \"Chup raho\": Temporarily silences proactive conversations.", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    Text("• \"Explain screen\" / \"Is screen ko samjhao\": Analyzes the current screen.", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    Text("• \"Guide me step by step\": Launches interactive step guidance.", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    Text("• \"Stop\" / \"Ruko\": Immediately halts active automation.", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    Text("• \"Chup raho\": Temporarily pauses proactive follow-ups.", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
                 }
             }
 

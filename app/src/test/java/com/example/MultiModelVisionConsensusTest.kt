@@ -7,8 +7,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ApplicationProvider
 import com.example.agent.AnalyzedNode
 import com.example.ai.offline.Gemma4E4BEngine
-import com.example.ai.tts.VoiceEngine
-import com.example.ai.tts.VoiceEngineManager
 import com.example.orchestrator.AiActionDiagnostics
 import com.example.orchestrator.ProviderInvocationRequest
 import com.example.orchestrator.ProviderInvocationResult
@@ -48,7 +46,7 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE)
+@Config(sdk = [33], manifest = Config.NONE)
 class MultiModelVisionConsensusTest {
 
     private lateinit var context: Context
@@ -591,20 +589,5 @@ class MultiModelVisionConsensusTest {
         assertEquals(0.90f, parsed[0].normalizedBox.right, 0.001f)
         assertEquals(0.28f, parsed[0].normalizedBox.bottom, 0.001f)
         assertEquals("Like", parsed[1].label)
-    }
-
-    @Test
-    fun voiceDefault_usesGeminiVoiceOutOfTheBoxWithoutMandatoryIndicTinyTtsDownload() {
-        val voiceMgr = VoiceEngineManager.getInstance(context)
-        assertEquals("GEMINI_VOICE", AppPreferences.getSpeechEngine(context))
-        assertEquals(VoiceEngine.GEMINI_VOICE, voiceMgr.getActiveEngine())
-        assertTrue(VoiceEngine.GEMINI_PREBUILT_VOICES.contains("Kore"))
-
-        voiceMgr.setGeminiVoiceName("Aoede")
-        assertEquals("Aoede", voiceMgr.getGeminiVoiceName())
-
-        // Built-in offline System TTS remains selectable without any downloads
-        voiceMgr.setActiveEngine(VoiceEngine.SYSTEM_TTS)
-        assertEquals(VoiceEngine.SYSTEM_TTS, voiceMgr.getActiveEngine())
     }
 }

@@ -24,14 +24,6 @@ object ModelRegistry {
             capabilities = listOf("Chat", "Deep Reasoning", "Vision", "Tools"),
             isFree = false
         ),
-        RegisteredModel(
-            providerId = "gemini",
-            modelId = com.example.ai.GeminiModelRegistry.PRIMARY_TTS_MODEL,
-            displayName = "Gemini Voice Synthesis (TTS)",
-            task = "Direct Speech & Voice Output",
-            capabilities = listOf("TTS Audio", "Realtime Voice"),
-            isFree = true
-        ),
 
         // Gemma 4 E4B (Offline Model)
         RegisteredModel(

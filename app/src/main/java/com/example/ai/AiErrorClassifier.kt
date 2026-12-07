@@ -15,7 +15,7 @@ import kotlin.random.Random
 
 /**
  * Central AI Error Classification & Recovery System (Upgrade 1).
- * Distinguishes every AI, HTTP, streaming, network, and voice input failure mode
+ * Distinguishes every AI, HTTP, streaming, and network failure mode
  * with accurate user-facing messages, retryability rules, and secret redaction.
  */
 enum class AiErrorCategory(
@@ -110,66 +110,6 @@ enum class AiErrorCategory(
     )
 }
 
-/**
- * Microphone & Speech-to-Text / Transcription Error Categories (Upgrade 1.6).
- */
-enum class VoiceInputErrorCategory(
-    val isRetryable: Boolean,
-    val userFacingHindi: String,
-    val userFacingEnglish: String
-) {
-    MIC_PERMISSION_DENIED(
-        isRetryable = false,
-        userFacingHindi = "माइक्रोफ़ोन की अनुमति (Permission) नहीं दी गई है। कृपया ऐप सेटिंग्स में माइक्रोफ़ोन अनुमति दें।",
-        userFacingEnglish = "Microphone permission is denied. Please grant microphone access in Settings."
-    ),
-    MIC_UNAVAILABLE(
-        isRetryable = true,
-        userFacingHindi = "माइक्रोफ़ोन अभी किसी अन्य ऐप द्वारा उपयोग में है या उपलब्ध नहीं है।",
-        userFacingEnglish = "The microphone is currently busy or unavailable."
-    ),
-    AUDIO_INIT_FAILURE(
-        isRetryable = true,
-        userFacingHindi = "ऑडियो रिकॉर्डर शुरू नहीं हो सका। कृपया दोबारा प्रयास करें।",
-        userFacingEnglish = "Audio capture failed to initialize. Please try again."
-    ),
-    RECOGNITION_SERVICE_UNAVAILABLE(
-        isRetryable = true,
-        userFacingHindi = "आवाज़ पहचानने की सेवा (Speech Recognition) इस डिवाइस पर उपलब्ध नहीं है।",
-        userFacingEnglish = "Speech recognition service is unavailable on this device."
-    ),
-    NO_SPEECH_RECOGNIZED(
-        isRetryable = true,
-        userFacingHindi = "कोई स्पष्ट आवाज़ सुनाई नहीं दी। कृपया थोड़ा पास से बोलें।",
-        userFacingEnglish = "No speech was detected. Please speak clearly into the microphone."
-    ),
-    RECOGNITION_NETWORK_FAILURE(
-        isRetryable = true,
-        userFacingHindi = "आवाज़ पहचानने के लिए नेटवर्क कनेक्शन विफल रहा।",
-        userFacingEnglish = "Network failure occurred during speech recognition."
-    ),
-    RECOGNITION_TIMEOUT(
-        isRetryable = true,
-        userFacingHindi = "आवाज़ सुनने का समय समाप्त हो गया (Timeout)। कृपया फिर से बोलें।",
-        userFacingEnglish = "Speech recognition timed out. Please try speaking again."
-    ),
-    UNSUPPORTED_CONFIGURATION(
-        isRetryable = false,
-        userFacingHindi = "यह भाषा या ऑडियो कॉन्फ़िगरेशन समर्थित नहीं है।",
-        userFacingEnglish = "The requested speech language or audio configuration is unsupported."
-    ),
-    EMPTY_TRANSCRIPTION(
-        isRetryable = true,
-        userFacingHindi = "ऑडियो से कोई शब्द पहचाना नहीं जा सका। कृपया दोबारा बोलें।",
-        userFacingEnglish = "Transcription returned empty text. Please speak again."
-    ),
-    TRANSCRIPTION_SERVICE_ERROR(
-        isRetryable = true,
-        userFacingHindi = "ऑडियो ट्रांसक्रिप्शन सेवा में त्रुटि हुई। कृपया दोबारा प्रयास करें।",
-        userFacingEnglish = "The transcription service encountered an error. Please try again."
-    )
-}
-
 data class AiClassifiedError(
     val category: AiErrorCategory,
     val httpStatus: Int? = null,
@@ -216,17 +156,8 @@ object AiErrorClassifier {
     var lastClassifiedError: AiClassifiedError? = null
         private set
 
-    @Volatile
-    var lastVoiceInputError: VoiceInputErrorCategory? = null
-        private set
-
     fun recordError(error: AiClassifiedError): AiClassifiedError {
         lastClassifiedError = error
-        return error
-    }
-
-    fun recordVoiceError(error: VoiceInputErrorCategory): VoiceInputErrorCategory {
-        lastVoiceInputError = error
         return error
     }
 
@@ -439,33 +370,8 @@ object AiErrorClassifier {
     }
 
     /**
-     * Classifies Android SpeechRecognizer error codes into [VoiceInputErrorCategory].
-     */
-    fun classifySpeechRecognizerError(errorCode: Int): VoiceInputErrorCategory {
-        // Android SpeechRecognizer constants:
-        // 1 = ERROR_NETWORK_TIMEOUT, 2 = ERROR_NETWORK, 3 = ERROR_AUDIO, 4 = ERROR_SERVER,
-        // 5 = ERROR_CLIENT, 6 = ERROR_SPEECH_TIMEOUT, 7 = ERROR_NO_MATCH,
-        // 8 = ERROR_RECOGNIZER_BUSY, 9 = ERROR_INSUFFICIENT_PERMISSIONS,
-        // 12 = ERROR_LANGUAGE_NOT_SUPPORTED, 13 = ERROR_LANGUAGE_UNAVAILABLE
-        val category = when (errorCode) {
-            1 -> VoiceInputErrorCategory.RECOGNITION_TIMEOUT
-            2 -> VoiceInputErrorCategory.RECOGNITION_NETWORK_FAILURE
-            3 -> VoiceInputErrorCategory.AUDIO_INIT_FAILURE
-            4 -> VoiceInputErrorCategory.TRANSCRIPTION_SERVICE_ERROR
-            5 -> VoiceInputErrorCategory.MIC_UNAVAILABLE
-            6 -> VoiceInputErrorCategory.RECOGNITION_TIMEOUT
-            7 -> VoiceInputErrorCategory.NO_SPEECH_RECOGNIZED
-            8 -> VoiceInputErrorCategory.MIC_UNAVAILABLE
-            9 -> VoiceInputErrorCategory.MIC_PERMISSION_DENIED
-            12, 13 -> VoiceInputErrorCategory.UNSUPPORTED_CONFIGURATION
-            else -> VoiceInputErrorCategory.RECOGNITION_SERVICE_UNAVAILABLE
-        }
-        return recordVoiceError(category)
-    }
-
-    /**
      * Maps any raw error string or prefix (`Error:[CATEGORY] ...` or legacy strings) into
-     * consistent spoken and displayed explanation without collapsing distinct causes.
+     * consistent displayed explanation without collapsing distinct causes.
      */
     fun resolveConsistentUserExplanation(rawText: String): String {
         val trimmed = rawText.trim()

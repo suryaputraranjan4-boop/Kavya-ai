@@ -1,29 +1,20 @@
 package com.example
 
 import android.Manifest
-import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.AIModelRouter
 import com.example.ai.KavyaAI
 import com.example.ai.OfflinePrivacyGuard
 import com.example.ai.RetrofitClient
 import com.example.ai.StrictOfflineBlockedException
-import com.example.ai.asr.OfflineAsrResult
-import com.example.ai.asr.OfflineSpeechRecognizer
 import com.example.ai.offline.GemmaModelManager
-import com.example.ai.offline.ModelCatalog
-import com.example.ai.offline.ModelCatalogGroup
 import com.example.ai.offline.ModelDownloadCoordinator
 import com.example.ai.offline.OfflineVisionAnalysis
 import com.example.ai.offline.OfflineVisionContextBuilder
-import com.example.ai.tts.VoiceEngine
-import com.example.ai.tts.VoiceEngineManager
-import com.example.services.KavyaRecognitionService
 import com.example.services.ScreenShareManager
 import com.example.utils.AppPreferences
 import com.example.utils.NetworkConnectivityMonitor
@@ -43,18 +34,14 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
-import kotlin.math.PI
-import kotlin.math.sin
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [33])
 class AssistantHealthFixTest {
 
     private lateinit var context: Context
@@ -66,7 +53,6 @@ class AssistantHealthFixTest {
         OfflinePrivacyGuard.resetMetricsForTest()
         AppPreferences.setOfflineFallbackEnabled(context, false)
         AppPreferences.setAiProvider(context, "GEMINI")
-        OfflineSpeechRecognizer.getInstance(context).testCustomPcmTranscriber = null
         OfflineVisionContextBuilder.testCustomVisionAnalyzer = null
         NetworkConnectivityMonitor.testOverrideOnlineState = null
         VisionPipeline.clearCachedFrameForPrivacy("test setup")
@@ -79,24 +65,11 @@ class AssistantHealthFixTest {
         AppPreferences.setOfflineFallbackEnabled(context, false)
         AppPreferences.setAiProvider(context, "GEMINI")
         OfflinePrivacyGuard.resetMetricsForTest()
-        OfflineSpeechRecognizer.getInstance(context).testCustomPcmTranscriber = null
         OfflineVisionContextBuilder.testCustomVisionAnalyzer = null
         NetworkConnectivityMonitor.testOverrideOnlineState = null
         VisionPipeline.clearCachedFrameForPrivacy("test teardown")
         ScreenShareManager.setUserPaused(false)
         ScreenShareManager.updateProtectedSurfaceStatus(false)
-    }
-
-    private fun createSyntheticSpeechPcm16k(durationSec: Double = 1.0): ByteArray {
-        val sampleRate = 16_000
-        val totalSamples = (sampleRate * durationSec).toInt()
-        val bytes = ByteArray(totalSamples * 2)
-        for (i in 0 until totalSamples) {
-            val sample = (sin(2.0 * PI * 440.0 * i / sampleRate) * 12_000.0).toInt().toShort()
-            bytes[i * 2] = (sample.toInt() and 0xFF).toByte()
-            bytes[i * 2 + 1] = ((sample.toInt() shr 8) and 0xFF).toByte()
-        }
-        return bytes
     }
 
     private fun createTestJpegBytes(): ByteArray {
@@ -109,69 +82,7 @@ class AssistantHealthFixTest {
     }
 
     // =========================================================================
-    // 1. OFFLINE SPEECH RECOGNITION (WHISPER ONNX)
-    // =========================================================================
-
-    @Test
-    fun offlineAsr_strictOfflineModeRoutesLocallyForHindiEnglishHinglishWithoutCloud() = runBlocking {
-        AppPreferences.setOfflineFallbackEnabled(context, true)
-        val recognizer = OfflineSpeechRecognizer.getInstance(context)
-        var invokedLang: String? = null
-        recognizer.testCustomPcmTranscriber = { _, _, lang ->
-            invokedLang = lang
-            OfflineAsrResult.Success(
-                transcript = "Namaste Kavya, aaj ka mausam batao",
-                engineName = OfflineSpeechRecognizer.ENGINE_NAME,
-                languageTag = lang,
-                latencyMs = 42L
-            )
-        }
-
-        val kavyaAi = KavyaAI(context)
-        val pcm = createSyntheticSpeechPcm16k()
-        val transcript = kavyaAi.transcribeAudio(pcm, sampleRate = 16_000, languageHint = "hi-IN")
-
-        assertEquals("Namaste Kavya, aaj ka mausam batao", transcript)
-        assertEquals("hi-IN", invokedLang)
-        assertEquals(0, OfflinePrivacyGuard.blockedRequestCount)
-        assertTrue(OfflineSpeechRecognizer.isLanguageSupportedByWhisper("hi-IN"))
-        assertTrue(OfflineSpeechRecognizer.isLanguageSupportedByWhisper("en-US"))
-        assertTrue(OfflineSpeechRecognizer.isLanguageSupportedByWhisper("hinglish"))
-        assertFalse(OfflineSpeechRecognizer.isLanguageSupportedByWhisper("klingon-XX"))
-    }
-
-    @Test
-    fun offlineAsr_whenWhisperModelMissing_returnsEmptyWithClearDiagnosticAndNoCloudFallback() = runBlocking {
-        AppPreferences.setOfflineFallbackEnabled(context, true)
-        val kavyaAi = KavyaAI(context)
-        val pcm = createSyntheticSpeechPcm16k()
-
-        val transcript = kavyaAi.transcribeAudio(pcm, sampleRate = 16_000, languageHint = "en-US")
-
-        assertEquals("", transcript)
-        val diagnostic = kavyaAi.lastTranscriptionStatusMessage.orEmpty()
-        assertTrue(
-            "Expected clear missing Whisper model diagnostic, got: $diagnostic",
-            diagnostic.contains("not installed", ignoreCase = true) ||
-                diagnostic.contains("whisper", ignoreCase = true)
-        )
-        assertEquals(0, OfflinePrivacyGuard.blockedRequestCount)
-    }
-
-    @Test
-    fun offlineAsr_whisperManifestRegisteredInCatalogWithRequiredRoles() {
-        val desc = ModelCatalog.findById(ModelCatalog.WHISPER_TINY_ASR_MANIFEST.modelId)
-        assertNotNull("Whisper Tiny ASR manifest must be present in ModelCatalog", desc)
-        assertEquals(ModelCatalogGroup.SPEECH_RECOGNITION, desc!!.group)
-        val roles = desc.manifest.artifacts.map { it.role }.toSet()
-        assertTrue("asr_encoder_onnx" in roles)
-        assertTrue("asr_decoder_onnx" in roles)
-        assertTrue("asr_tokenizer_json" in roles)
-        assertTrue("asr_config_json" in roles)
-    }
-
-    // =========================================================================
-    // 2. OFFLINE SCREENSHOT & VISION INTEGRATION
+    // 1. OFFLINE SCREENSHOT & VISION INTEGRATION
     // =========================================================================
 
     @Test
@@ -268,13 +179,13 @@ class AssistantHealthFixTest {
         // 2. Model download coordinator must also block batch downloads in strict offline mode
         val dlCheck = OfflinePrivacyGuard.checkModelDownloadAllowed(
             context = context,
-            modelId = ModelCatalog.WHISPER_TINY_ASR_MANIFEST.modelId
+            modelId = GemmaModelManager.FLORENCE2_MANIFEST.modelId
         )
         assertTrue("Expected offline refusal from checkModelDownloadAllowed", dlCheck.isFailure)
         val countBeforeBatch = OfflinePrivacyGuard.blockedRequestCount
         val coordinator = ModelDownloadCoordinator.getInstance(context)
         coordinator.startOrResumeBatch(
-            listOf(ModelCatalog.WHISPER_TINY_ASR_MANIFEST.modelId)
+            listOf(GemmaModelManager.FLORENCE2_MANIFEST.modelId)
         )
         assertTrue(
             "Expected startOrResumeBatch to record a blocked offline download attempt",
@@ -290,37 +201,7 @@ class AssistantHealthFixTest {
     }
 
     // =========================================================================
-    // 4. OFFLINE TTS RELIABILITY & KOKORO INTEGRITY
-    // =========================================================================
-
-    @Test
-    fun offlineTts_blocksCloudChatterboxInStrictOfflineModeAndValidatesKokoroIntegrity() {
-        AppPreferences.setOfflineFallbackEnabled(context, true)
-        val voiceMgr = VoiceEngineManager.getInstance(context)
-        voiceMgr.setActiveEngine(VoiceEngine.CHATTERBOX)
-
-        var errorMsg: String? = null
-        voiceMgr.onSpeechError = { msg -> errorMsg = msg }
-        voiceMgr.speak("Hello offline test")
-
-        // Pump Robolectric main looper so Dispatchers.Main callback executes without deadlocking
-        val deadline = System.currentTimeMillis() + 3_000L
-        while (errorMsg == null && System.currentTimeMillis() < deadline) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(20)
-        }
-        voiceMgr.onSpeechError = null
-
-        assertNotNull("Expected offline block error for Chatterbox cloud TTS", errorMsg)
-        assertTrue(
-            "Expected offline error message, got: $errorMsg",
-            errorMsg!!.contains("Offline", ignoreCase = true) ||
-                errorMsg!!.contains("blocked", ignoreCase = true)
-        )
-    }
-
-    // =========================================================================
-    // 5. SCREENSHOT FRESHNESS, PRIVACY PAUSE & BITMAP LIFECYCLE
+    // 3. SCREENSHOT FRESHNESS, PRIVACY PAUSE & BITMAP LIFECYCLE
     // =========================================================================
 
     @Test
@@ -400,11 +281,11 @@ class AssistantHealthFixTest {
     }
 
     // =========================================================================
-    // 7. MANIFEST PERMISSION AUDIT & RECOGNITION SERVICE PROTECTION
+    // 5. MANIFEST PERMISSION AUDIT
     // =========================================================================
 
     @Test
-    fun manifest_hardensRecognitionServiceAndRemovesProhibitedPermissions() {
+    fun manifest_removesProhibitedAndMicrophonePermissions() {
         val pm = context.packageManager
         val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
         val requestedPermissions = pkgInfo.requestedPermissions?.toSet().orEmpty()
@@ -417,15 +298,10 @@ class AssistantHealthFixTest {
         assertFalse("USE_EXACT_ALARM must be removed", "android.permission.USE_EXACT_ALARM" in requestedPermissions)
         assertFalse("BLUETOOTH_CONNECT must be removed", "android.permission.BLUETOOTH_CONNECT" in requestedPermissions)
         assertFalse("WAKE_LOCK must be removed", Manifest.permission.WAKE_LOCK in requestedPermissions)
-
-        val svcInfo = pm.getServiceInfo(
-            ComponentName(context, KavyaRecognitionService::class.java),
-            0
-        )
-        assertEquals(
-            "Exported KavyaRecognitionService must require RECORD_AUDIO permission",
-            Manifest.permission.RECORD_AUDIO,
-            svcInfo.permission
+        assertFalse("RECORD_AUDIO must be removed", Manifest.permission.RECORD_AUDIO in requestedPermissions)
+        assertFalse(
+            "FOREGROUND_SERVICE_MICROPHONE must be removed",
+            "android.permission.FOREGROUND_SERVICE_MICROPHONE" in requestedPermissions
         )
     }
 }
