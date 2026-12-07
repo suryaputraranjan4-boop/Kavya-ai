@@ -606,36 +606,150 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Primary Live Voice controls + EXPLAIN SCREEN pill + instant stop pills
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                // Dedicated, full-width Live Voice control. Keep it on its own row so
+                // the microphone can never be pushed off-screen by secondary actions.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     if (!liveVoiceState.isActive) {
                         Surface(
                             shape = RoundedCornerShape(22.dp),
                             color = AccentCyan.copy(alpha = 0.20f),
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp)
                                 .clip(RoundedCornerShape(22.dp))
-                                .border(1.dp, AccentCyan.copy(alpha = 0.6f), RoundedCornerShape(22.dp))
+                                .border(1.dp, AccentCyan.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
                                 .clickable { triggerLiveVoiceToggle() }
                                 .testTag("home_live_voice_button")
                         ) {
                             Row(
+                                horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Mic,
                                     contentDescription = "Start Listening",
                                     tint = AccentCyan,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "START TALKING TO KAVYA",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.7.sp
+                                    ),
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                    } else {
+                        val isVoicePaused = liveVoiceState.status == com.example.voice.LiveVoiceStatus.PAUSED
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = Primary.copy(alpha = 0.22f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 54.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .border(1.dp, PrimaryLight.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                                    .clickable {
+                                        if (isVoicePaused) viewModel.resumeLiveVoice() else viewModel.pauseLiveVoice()
+                                    }
+                                    .testTag("home_live_voice_pause_button")
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isVoicePaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                        contentDescription = if (isVoicePaused) "Resume Listening" else "Pause Listening",
+                                        tint = PrimaryLight,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isVoicePaused) "RESUME" else "PAUSE",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = TextPrimary
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = Error.copy(alpha = 0.22f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 54.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .border(1.dp, Error.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
+                                    .clickable { viewModel.stopLiveVoice() }
+                                    .testTag("home_live_voice_stop_button")
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Stop,
+                                        contentDescription = "Stop Listening",
+                                        tint = Error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "STOP",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Error
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Secondary actions live below the primary microphone control.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = Primary.copy(alpha = 0.22f),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .border(1.dp, PrimaryLight.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                                .clickable { viewModel.explainCurrentScreen("Explain this screen") }
+                                .testTag("explain_screen_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Visibility,
+                                    contentDescription = "Explain Screen",
+                                    tint = PrimaryLight,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "START LISTENING",
+                                    text = "EXPLAIN SCREEN",
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         letterSpacing = 0.6.sp
@@ -644,122 +758,30 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
                                 )
                             }
                         }
-                    } else {
-                        val isVoicePaused = liveVoiceState.status == com.example.voice.LiveVoiceStatus.PAUSED
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = Primary.copy(alpha = 0.22f),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .border(1.dp, PrimaryLight.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
-                                .clickable {
-                                    if (isVoicePaused) viewModel.resumeLiveVoice() else viewModel.pauseLiveVoice()
+
+                        if (isScreenSharing) {
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = Error.copy(alpha = 0.22f),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .border(1.dp, Error.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
+                                    .clickable { viewModel.stopScreenShare() }
+                                    .testTag("home_stop_screen_share_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.StopScreenShare,
+                                        contentDescription = "Stop Screen Sharing",
+                                        tint = Error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                                .testTag("home_live_voice_pause_button")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isVoicePaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                                    contentDescription = if (isVoicePaused) "Resume Listening" else "Pause Listening",
-                                    tint = PrimaryLight,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (isVoicePaused) "RESUME" else "PAUSE",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = TextPrimary
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = Error.copy(alpha = 0.22f),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .border(1.dp, Error.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
-                                .clickable { viewModel.stopLiveVoice() }
-                                .testTag("home_live_voice_stop_button")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Stop,
-                                    contentDescription = "Stop Listening",
-                                    tint = Error,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "STOP",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Error
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = Primary.copy(alpha = 0.22f),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .border(1.dp, PrimaryLight.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
-                            .clickable { viewModel.explainCurrentScreen("Explain this screen") }
-                            .testTag("explain_screen_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Visibility,
-                                contentDescription = "Explain Screen",
-                                tint = PrimaryLight,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "EXPLAIN SCREEN",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.6.sp
-                                ),
-                                color = TextPrimary
-                            )
-                        }
-                    }
-
-                    if (isScreenSharing) {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = Error.copy(alpha = 0.22f),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .border(1.dp, Error.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
-                                .clickable { viewModel.stopScreenShare() }
-                                .testTag("home_stop_screen_share_button")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.StopScreenShare,
-                                    contentDescription = "Stop Screen Sharing",
-                                    tint = Error,
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
                         }
                     }
