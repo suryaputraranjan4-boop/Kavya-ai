@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Accessibility
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.*
@@ -40,6 +43,7 @@ import com.google.accompanist.permissions.rememberMultiplePermissionsState
 @Composable
 fun PermissionsScreen(navController: NavController, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    var micGranted by remember { mutableStateOf(PermissionsManager.hasRecordAudioPermission(context)) }
     var notifGranted by remember { mutableStateOf(AppPreferences.hasNotificationPermission(context)) }
     var accessibilityGranted by remember { mutableStateOf(PermissionsManager.isAccessibilityServiceEnabled(context, KavyaAccessibilityService::class.java)) }
     var overlayGranted by remember { mutableStateOf(PermissionsManager.canDrawOverlays(context)) }
@@ -47,6 +51,7 @@ fun PermissionsScreen(navController: NavController, modifier: Modifier = Modifie
     var notifListenerGranted by remember { mutableStateOf(PermissionsManager.hasNotificationListenerPermission(context)) }
 
     fun refreshAll() {
+        micGranted = PermissionsManager.hasRecordAudioPermission(context)
         notifGranted = AppPreferences.hasNotificationPermission(context)
         accessibilityGranted = PermissionsManager.isAccessibilityServiceEnabled(context, KavyaAccessibilityService::class.java)
         overlayGranted = PermissionsManager.canDrawOverlays(context)
@@ -55,6 +60,12 @@ fun PermissionsScreen(navController: NavController, modifier: Modifier = Modifie
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        refreshAll()
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
         refreshAll()
     }
 
@@ -84,6 +95,22 @@ fun PermissionsScreen(navController: NavController, modifier: Modifier = Modifie
                     color = TextSecondary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
+            }
+
+            item {
+                PermissionGlassCard(
+                    icon = Icons.Default.Mic,
+                    title = "Live Voice Microphone",
+                    description = "Used only when you explicitly start a real-time Gemini Live voice conversation with Kavya.",
+                    isGranted = micGranted,
+                    onClick = {
+                        if (micGranted) {
+                            PermissionsManager.openAppSettings(context)
+                        } else {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                )
             }
 
             item {

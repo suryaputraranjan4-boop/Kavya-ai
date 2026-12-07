@@ -1032,6 +1032,36 @@ object AppPreferences {
     fun setApprovedLightweightVisionModels(context: Context, modelIds: Set<String>) {
         getPrefs(context).edit().putStringSet(KEY_APPROVED_VISION_MODELS, modelIds.toSet()).apply()
     }
+
+    // =========================================================================
+    // Gemini Live Voice Preferences (separate from purged legacy TTS keys)
+    // =========================================================================
+    private const val KEY_LIVE_VOICE_NAME = "key_live_gemini_voice_name"
+    private const val KEY_LIVE_NOISE_SENSITIVITY = "key_live_noise_sensitivity"
+
+    fun getLiveVoiceName(context: Context): String {
+        val stored = getPrefs(context).getString(KEY_LIVE_VOICE_NAME, com.example.ai.GeminiModelRegistry.DEFAULT_LIVE_VOICE)
+        return com.example.ai.GeminiModelRegistry.resolveLiveVoiceName(stored)
+    }
+
+    fun setLiveVoiceName(context: Context, voiceName: String) {
+        val resolved = com.example.ai.GeminiModelRegistry.resolveLiveVoiceName(voiceName)
+        getPrefs(context).edit().putString(KEY_LIVE_VOICE_NAME, resolved).apply()
+    }
+
+    fun getLiveNoiseSensitivity(context: Context): String {
+        val raw = getPrefs(context).getString(KEY_LIVE_NOISE_SENSITIVITY, "MEDIUM")
+            ?.trim()
+            ?.uppercase(java.util.Locale.ROOT)
+            ?: "MEDIUM"
+        return if (raw in setOf("LOW", "MEDIUM", "HIGH")) raw else "MEDIUM"
+    }
+
+    fun setLiveNoiseSensitivity(context: Context, sensitivity: String) {
+        val normalized = sensitivity.trim().uppercase(java.util.Locale.ROOT)
+        val safe = if (normalized in setOf("LOW", "MEDIUM", "HIGH")) normalized else "MEDIUM"
+        getPrefs(context).edit().putString(KEY_LIVE_NOISE_SENSITIVITY, safe).apply()
+    }
 }
 
 /**

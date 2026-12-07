@@ -64,11 +64,30 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
     val allChats by viewModel.allChats.collectAsState(initial = emptyList())
     val currentChatId by viewModel.currentChatId.collectAsState()
     val isScreenSharing by viewModel.isScreenSharing.collectAsState()
+    val liveVoiceState by viewModel.liveVoiceState.collectAsState()
     val orchestrationState by viewModel.orchestrationState.collectAsState()
     val agentActionStatus by viewModel.agentActionStatus.collectAsState()
     val pendingConfirmation by viewModel.pendingConfirmation.collectAsState()
 
     val context = LocalContext.current
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted: Boolean ->
+        if (granted) {
+            viewModel.startLiveVoice()
+        } else {
+            Toast.makeText(context, "Microphone permission is required for Live Voice.", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val triggerLiveVoiceToggle = {
+        if (liveVoiceState.isActive) {
+            viewModel.stopLiveVoice()
+        } else if (com.example.utils.PermissionsManager.hasRecordAudioPermission(context)) {
+            viewModel.startLiveVoice()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
     var showHistory by remember { mutableStateOf(false) }
     var showScreenShareSheet by remember { mutableStateOf(false) }
     var showAttachmentPopup by remember { mutableStateOf(false) }
@@ -336,6 +355,9 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
             ChatBar(
                 onSend = { viewModel.sendMessage(it) },
                 onPlusClick = { showAttachmentPopup = !showAttachmentPopup },
+                onLiveVoiceClick = triggerLiveVoiceToggle,
+                isLiveVoiceActive = liveVoiceState.isActive,
+                liveMicLevel = liveVoiceState.micLevel,
                 modifier = Modifier
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .navigationBarsPadding()
@@ -435,6 +457,92 @@ fun ChatScreen(navController: NavController, viewModel: KavyaViewModel) {
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                         .testTag("chat_stop_screen_share_button")
                                 )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = liveVoiceState.isActive || !liveVoiceState.errorMessage.isNullOrBlank()) {
+                    val isErr = !liveVoiceState.errorMessage.isNullOrBlank() && !liveVoiceState.isActive
+                    val isVoicePaused = liveVoiceState.status == com.example.voice.LiveVoiceStatus.PAUSED
+                    val ribbonText = when {
+                        isErr -> liveVoiceState.errorMessage.orEmpty()
+                        liveVoiceState.status == com.example.voice.LiveVoiceStatus.CONNECTING -> "Connecting to Gemini Live…"
+                        liveVoiceState.status == com.example.voice.LiveVoiceStatus.LISTENING -> "Listening • ${liveVoiceState.voiceName}"
+                        liveVoiceState.status == com.example.voice.LiveVoiceStatus.SPEAKING -> "Speaking • Speak anytime to interrupt"
+                        liveVoiceState.status == com.example.voice.LiveVoiceStatus.PAUSED -> "Live Voice paused"
+                        liveVoiceState.status == com.example.voice.LiveVoiceStatus.RECONNECTING -> "Reconnecting Live Voice…"
+                        else -> "Live Voice"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .glassPanel(
+                                shape = RoundedCornerShape(14.dp),
+                                backgroundColor = if (isErr) Error.copy(alpha = 0.16f) else SurfaceGlass.copy(alpha = 0.92f),
+                                borderColor = if (isErr) Error.copy(alpha = 0.55f) else AccentCyan.copy(alpha = 0.45f)
+                            )
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("chat_live_voice_ribbon")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isErr) Error else if (isVoicePaused) TextTertiary else AccentCyan)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = ribbonText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = if (isErr) Color(0xFFFFB4AB) else TextPrimary,
+                                    maxLines = 2
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            if (isErr) {
+                                Text(
+                                    text = "DISMISS",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { viewModel.clearLiveVoiceError() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = if (isVoicePaused) "RESUME" else "PAUSE",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = PrimaryLight,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                if (isVoicePaused) viewModel.resumeLiveVoice() else viewModel.pauseLiveVoice()
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                    Text(
+                                        text = "STOP",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Error,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { viewModel.stopLiveVoice() }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }

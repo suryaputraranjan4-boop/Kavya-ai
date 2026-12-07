@@ -52,4 +52,41 @@ object GeminiModelRegistry {
         OFFICIAL_API_FALLBACK_MODELS.forEach { if (it !in chain) chain.add(it) }
         return chain.distinct()
     }
+
+    // =========================================================================
+    // Gemini Live API (BidiGenerateContent WebSocket) Models & Feminine Voices
+    // =========================================================================
+    const val LIVE_VOICE_PRIMARY_MODEL = "gemini-3.1-flash-live-preview"
+    const val LIVE_VOICE_FALLBACK_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+
+    val LIVE_VOICE_FALLBACK_MODELS = listOf(
+        LIVE_VOICE_PRIMARY_MODEL,
+        LIVE_VOICE_FALLBACK_MODEL
+    )
+
+    const val DEFAULT_LIVE_VOICE = "Kore"
+
+    data class LiveVoiceOption(
+        val name: String,
+        val tone: String
+    )
+
+    /**
+     * Curated feminine Gemini Live prebuilt voices suitable for natural Hindi, English, and Hinglish.
+     */
+    val LIVE_FEMININE_VOICES = listOf(
+        LiveVoiceOption("Kore", "Warm & Clear"),
+        LiveVoiceOption("Aoede", "Breezy & Conversational"),
+        LiveVoiceOption("Leda", "Youthful & Expressive"),
+        LiveVoiceOption("Zephyr", "Bright & Energetic"),
+        LiveVoiceOption("Callirrhoe", "Calm & Easy-going"),
+        LiveVoiceOption("Sulafat", "Gentle & Friendly")
+    )
+
+    fun resolveLiveVoiceName(requested: String?): String {
+        val candidate = requested?.trim().orEmpty()
+        return LIVE_FEMININE_VOICES.firstOrNull {
+            it.name.equals(candidate, ignoreCase = true)
+        }?.name ?: DEFAULT_LIVE_VOICE
+    }
 }

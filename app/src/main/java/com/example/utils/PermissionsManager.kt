@@ -51,6 +51,13 @@ object PermissionsManager {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun hasRecordAudioPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     fun hasCallPhonePermission(context: Context): Boolean {
         return ContextCompat.checkSelfPermission(
             context,
@@ -109,7 +116,9 @@ object PermissionsManager {
     fun getPermissionRationale(permission: String): String {
         return when (permission) {
             Manifest.permission.POST_NOTIFICATIONS ->
-                "Notification permission is required for reminders, alarms, and active screen-share status controls."
+                "Notification permission is required for reminders, alarms, live voice controls, and active screen-share status controls."
+            Manifest.permission.RECORD_AUDIO ->
+                "Microphone access is used only when you explicitly start a live voice conversation with Kavya."
             Manifest.permission.CAMERA ->
                 "Camera access is only used when you capture a photo or visual query for the assistant."
             Manifest.permission.CALL_PHONE ->

@@ -67,10 +67,14 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.Stop
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.FileOutputStream
@@ -101,9 +105,30 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
     val agentActionStatus by viewModel.agentActionStatus.collectAsState()
     val orchestrationState by viewModel.orchestrationState.collectAsState()
     val isOfflineMode by viewModel.isOfflineMode.collectAsState()
+    val liveVoiceState by viewModel.liveVoiceState.collectAsState()
     val guidanceState by com.example.visual.JarvisGuidanceEngine.guidanceState.collectAsState()
     val activeExplanation by com.example.visual.JarvisGuidanceEngine.activeExplanation.collectAsState()
     val commandConsentTs by com.example.services.ScreenShareManager.commandConsentRequestTimestamp.collectAsState()
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted: Boolean ->
+        if (granted) {
+            viewModel.startLiveVoice()
+        } else {
+            Toast.makeText(context, "Microphone permission is required for Live Voice.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val triggerLiveVoiceToggle = {
+        if (liveVoiceState.isActive) {
+            viewModel.stopLiveVoice()
+        } else if (PermissionsManager.hasRecordAudioPermission(context)) {
+            viewModel.startLiveVoice()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     LaunchedEffect(commandConsentTs) {
         if (commandConsentTs > 0L && !com.example.services.ScreenShareManager.isScreenSharingActive) {
@@ -462,13 +487,51 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
                 KavyaAssistantOrb(
                     state = assistantState,
                     onClick = { navController.navigate("chat") },
-                    baseSize = 72.dp
+                    baseSize = 72.dp,
+                    micLevel = liveVoiceState.micLevel,
+                    isListeningLive = liveVoiceState.status == com.example.voice.LiveVoiceStatus.LISTENING
                 )
+
+                // Subtle real-time mic activity indicator bar while Live Voice is active
+                AnimatedVisibility(visible = liveVoiceState.isActive) {
+                    val activeBarColor = when (liveVoiceState.status) {
+                        com.example.voice.LiveVoiceStatus.SPEAKING -> PrimaryLight
+                        com.example.voice.LiveVoiceStatus.PAUSED -> TextTertiary
+                        com.example.voice.LiveVoiceStatus.RECONNECTING -> AccentYellow
+                        else -> AccentCyan
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 8.dp)
+                    ) {
+                        val weights = listOf(0.45f, 0.85f, 1.0f, 0.75f, 0.45f)
+                        weights.forEach { w ->
+                            val barHeight = if (liveVoiceState.status == com.example.voice.LiveVoiceStatus.PAUSED) {
+                                4.dp
+                            } else {
+                                (4f + (liveVoiceState.micLevel * 18f * w)).dp
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .height(barHeight)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(activeBarColor)
+                            )
+                        }
+                    }
+                }
                 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 
-                // Dynamic, event-driven status text from current task and assistant state
+                // Dynamic, event-driven status text from live voice, current task, and assistant state
                 val statusText: String? = when {
+                    liveVoiceState.status == com.example.voice.LiveVoiceStatus.CONNECTING -> "Connecting to Gemini Live…"
+                    liveVoiceState.status == com.example.voice.LiveVoiceStatus.LISTENING -> "Listening • ${liveVoiceState.voiceName}"
+                    liveVoiceState.status == com.example.voice.LiveVoiceStatus.SPEAKING -> "Speaking • Speak anytime to interrupt"
+                    liveVoiceState.status == com.example.voice.LiveVoiceStatus.PAUSED -> "Live Voice paused"
+                    liveVoiceState.status == com.example.voice.LiveVoiceStatus.RECONNECTING -> "Reconnecting Live Voice…"
                     agentActionStatus != null -> agentActionStatus
                     globalState.taskState == com.example.state.TaskState.OPENING_APP -> globalState.taskStateDetail ?: "App open ho raha hai..."
                     globalState.taskState == com.example.state.TaskState.LOOKING_AT_SCREEN -> "Screen scan kar rahi hoon..."
@@ -490,13 +553,46 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
                     Text(
                         text = statusText ?: "",
                         style = MaterialTheme.typography.labelMedium.copy(
-                            color = Color.White.copy(alpha = 0.7f),
+                            color = if (liveVoiceState.isActive) AccentCyan else Color.White.copy(alpha = 0.7f),
                             letterSpacing = 0.5.sp,
-                            fontWeight = FontWeight.W400
+                            fontWeight = if (liveVoiceState.isActive) FontWeight.Medium else FontWeight.W400
                         ),
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 24.dp)
                     )
+                }
+
+                AnimatedVisibility(visible = !liveVoiceState.errorMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Error.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, Error.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .padding(horizontal = 24.dp, vertical = 6.dp)
+                            .testTag("home_live_voice_error_banner")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = liveVoiceState.errorMessage.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFFB4AB),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Dismiss",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { viewModel.clearLiveVoiceError() }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
                 
                 if (!canStart) {
@@ -510,12 +606,107 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Dedicated EXPLAIN SCREEN primary button + instant privacy stop pills
+                // Primary Live Voice controls + EXPLAIN SCREEN pill + instant stop pills
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 20.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 ) {
+                    if (!liveVoiceState.isActive) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = AccentCyan.copy(alpha = 0.20f),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .border(1.dp, AccentCyan.copy(alpha = 0.6f), RoundedCornerShape(22.dp))
+                                .clickable { triggerLiveVoiceToggle() }
+                                .testTag("home_live_voice_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = "Start Listening",
+                                    tint = AccentCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "START LISTENING",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.6.sp
+                                    ),
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                    } else {
+                        val isVoicePaused = liveVoiceState.status == com.example.voice.LiveVoiceStatus.PAUSED
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = Primary.copy(alpha = 0.22f),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .border(1.dp, PrimaryLight.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                                .clickable {
+                                    if (isVoicePaused) viewModel.resumeLiveVoice() else viewModel.pauseLiveVoice()
+                                }
+                                .testTag("home_live_voice_pause_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isVoicePaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                    contentDescription = if (isVoicePaused) "Resume Listening" else "Pause Listening",
+                                    tint = PrimaryLight,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isVoicePaused) "RESUME" else "PAUSE",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = Error.copy(alpha = 0.22f),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .border(1.dp, Error.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
+                                .clickable { viewModel.stopLiveVoice() }
+                                .testTag("home_live_voice_stop_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Stop,
+                                    contentDescription = "Stop Listening",
+                                    tint = Error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "STOP",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Error
+                                )
+                            }
+                        }
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = Primary.copy(alpha = 0.22f),
@@ -528,7 +719,7 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Visibility,
@@ -536,12 +727,12 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
                                 tint = PrimaryLight,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "EXPLAIN SCREEN",
-                                style = MaterialTheme.typography.labelLarge.copy(
+                                style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.8.sp
+                                    letterSpacing = 0.6.sp
                                 ),
                                 color = TextPrimary
                             )
@@ -561,19 +752,13 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.StopScreenShare,
                                     contentDescription = "Stop Screen Sharing",
                                     tint = Error,
                                     modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Stop Share",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Error
                                 )
                             }
                         }
@@ -633,7 +818,7 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // BOTTOM: Chat Input
+            // BOTTOM: Chat Input + Live Voice quick toggle
             ChatBar(
                 onSend = {
                     viewModel.sendMessage(it)
@@ -641,6 +826,9 @@ fun HomeScreen(navController: NavController, viewModel: KavyaViewModel) {
                 onPlusClick = {
                     showAttachmentPopup = !showAttachmentPopup
                 },
+                onLiveVoiceClick = triggerLiveVoiceToggle,
+                isLiveVoiceActive = liveVoiceState.isActive,
+                liveMicLevel = liveVoiceState.micLevel,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)

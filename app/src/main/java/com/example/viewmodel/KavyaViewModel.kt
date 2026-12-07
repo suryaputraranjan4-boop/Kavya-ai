@@ -169,6 +169,7 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun emergencyStop(reason: String = "User requested stop") {
+        stopLiveVoice()
         ceoOrchestrator.emergencyStop(reason)
         androidAgent.stopExecution(reason)
         _pendingConfirmation.value?.onCancel?.invoke()
@@ -183,8 +184,58 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearErrorState() {
         _latestKavyaCaption.value = null
+        com.example.voice.LiveVoiceService.clearError()
         com.example.ai.AiErrorClassifier.clearLastError()
         com.example.state.KavyaStateManager.setGeminiState("IDLE", null)
+    }
+
+    // =========================================================================
+    // Real-Time Gemini Live Voice Controls
+    // =========================================================================
+    val liveVoiceState: StateFlow<com.example.voice.LiveVoiceUiState> =
+        com.example.voice.LiveVoiceService.uiState
+
+    private var lastPersistedVoiceTurnSeq: Long = 0L
+
+    fun startLiveVoice() {
+        com.example.voice.LiveVoiceService.start(getApplication())
+    }
+
+    fun pauseLiveVoice() {
+        com.example.voice.LiveVoiceService.pause(getApplication())
+    }
+
+    fun resumeLiveVoice() {
+        com.example.voice.LiveVoiceService.resume(getApplication())
+    }
+
+    fun stopLiveVoice() {
+        com.example.voice.LiveVoiceService.stop(getApplication())
+    }
+
+    fun toggleLiveVoice() {
+        val current = liveVoiceState.value
+        if (current.isActive) {
+            stopLiveVoice()
+        } else {
+            startLiveVoice()
+        }
+    }
+
+    fun setLiveVoiceName(voiceName: String) {
+        val ctx = getApplication<Application>()
+        com.example.utils.AppPreferences.setLiveVoiceName(ctx, voiceName)
+        com.example.voice.LiveVoiceService.reloadSettings(ctx)
+    }
+
+    fun setLiveNoiseSensitivity(sensitivity: com.example.voice.NoiseSensitivity) {
+        val ctx = getApplication<Application>()
+        com.example.utils.AppPreferences.setLiveNoiseSensitivity(ctx, sensitivity.name)
+        com.example.voice.LiveVoiceService.reloadSettings(ctx)
+    }
+
+    fun clearLiveVoiceError() {
+        com.example.voice.LiveVoiceService.clearError()
     }
 
     private fun isVisualInteractionIntent(prompt: String): Boolean {
@@ -228,12 +279,90 @@ class KavyaViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         com.example.orchestrator.AiAuthorityGateway.invalidateAllOnStartup()
+        // Sync saved Live Voice preferences into observable state on startup (without starting mic).
+        com.example.voice.LiveVoiceService.reloadSettings(application)
+        viewModelScope.launch {
+            liveVoiceState.collect { voiceState ->
+                when (voiceState.status) {
+                    com.example.voice.LiveVoiceStatus.LISTENING,
+                    com.example.voice.LiveVoiceStatus.CONNECTING,
+                    com.example.voice.LiveVoiceStatus.RECONNECTING -> {
+                        com.example.state.KavyaStateManager.updateAssistantState(AssistantActivityState.UNDERSTANDING)
+                    }
+                    com.example.voice.LiveVoiceStatus.SPEAKING -> {
+                        com.example.state.KavyaStateManager.updateAssistantState(AssistantActivityState.RESPONDING)
+                    }
+                    com.example.voice.LiveVoiceStatus.ERROR -> {
+                        com.example.state.KavyaStateManager.updateAssistantState(AssistantActivityState.ERROR)
+                    }
+                    com.example.voice.LiveVoiceStatus.IDLE,
+                    com.example.voice.LiveVoiceStatus.PAUSED -> {
+                        if (!_isProcessing.value) {
+                            com.example.state.KavyaStateManager.updateAssistantState(AssistantActivityState.IDLE)
+                        }
+                    }
+                }
+
+                if (voiceState.liveAssistantTranscript.isNotBlank()) {
+                    _latestKavyaCaption.value = voiceState.liveAssistantTranscript
+                }
+
+                if (voiceState.completedTurnSequence > lastPersistedVoiceTurnSeq) {
+                    lastPersistedVoiceTurnSeq = voiceState.completedTurnSequence
+                    persistCompletedVoiceTurn(
+                        userText = voiceState.completedUserText,
+                        assistantText = voiceState.completedAssistantText
+                    )
+                }
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 chatDao.sanitizeNoiseChatTitles()
                 chatDao.deleteNoiseMessages()
             } catch (_: Exception) {}
             // NO USER COMMAND = NO AUTOMATION: do not autonomously execute due schedules on startup.
+        }
+    }
+
+    private fun persistCompletedVoiceTurn(userText: String, assistantText: String) {
+        val cleanUser = userText.trim()
+        val cleanAssistant = assistantText.trim()
+        if (cleanUser.isEmpty() && cleanAssistant.isEmpty()) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val now = System.currentTimeMillis()
+                val chatId = _currentChatId.value ?: UUID.randomUUID().toString().also { newId ->
+                    val title = (cleanUser.ifBlank { cleanAssistant }).take(36)
+                    chatDao.insertChat(ChatEntity(id = newId, title = title, timestamp = now))
+                    _currentChatId.value = newId
+                }
+                if (cleanUser.isNotEmpty()) {
+                    chatDao.insertMessage(
+                        MessageEntity(
+                            id = UUID.randomUUID().toString(),
+                            chatId = chatId,
+                            text = cleanUser,
+                            isUser = true,
+                            timestamp = now
+                        )
+                    )
+                }
+                if (cleanAssistant.isNotEmpty()) {
+                    chatDao.insertMessage(
+                        MessageEntity(
+                            id = UUID.randomUUID().toString(),
+                            chatId = chatId,
+                            text = cleanAssistant,
+                            isUser = false,
+                            timestamp = now + 1L
+                        )
+                    )
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Could not persist live voice transcript: ${t.message}")
+            }
         }
     }
 

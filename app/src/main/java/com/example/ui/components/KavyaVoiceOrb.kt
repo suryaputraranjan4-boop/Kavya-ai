@@ -40,7 +40,9 @@ fun KavyaAssistantOrb(
     state: AssistantActivityState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    baseSize: Dp = 150.dp
+    baseSize: Dp = 150.dp,
+    micLevel: Float = 0f,
+    isListeningLive: Boolean = false
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -49,6 +51,12 @@ fun KavyaAssistantOrb(
         targetValue = if (isPressed) 0.93f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "PressScale"
+    )
+
+    val animatedMicLevel by animateFloatAsState(
+        targetValue = micLevel.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 90, easing = LinearEasing),
+        label = "MicLevel"
     )
 
     val infiniteTransition = rememberInfiniteTransition(label = "OrbLoop")
@@ -118,18 +126,19 @@ fun KavyaAssistantOrb(
         label = "StateScale"
     )
 
+    val micScaleBoost = if (isListeningLive) (1f + animatedMicLevel * 0.08f) else 1f
     val finalScale = when (state) {
         AssistantActivityState.IDLE -> stateScale * idleBreath * pressScale
         AssistantActivityState.RESPONDING -> stateScale * respondingPulse * pressScale
         AssistantActivityState.THINKING -> stateScale * idleBreath * pressScale
-        else -> stateScale * pressScale
+        else -> stateScale * micScaleBoost * pressScale
     }
 
     val offsetY = if (state == AssistantActivityState.RESPONDING) respondingFloatY else 0f
 
     val glowColor = when (state) {
         AssistantActivityState.IDLE -> Primary.copy(alpha = 0.20f)
-        AssistantActivityState.UNDERSTANDING -> PrimaryLight.copy(alpha = 0.34f)
+        AssistantActivityState.UNDERSTANDING -> PrimaryLight.copy(alpha = 0.34f + animatedMicLevel * 0.16f)
         AssistantActivityState.THINKING -> AccentCyan.copy(alpha = 0.34f)
         AssistantActivityState.EXECUTING -> SuccessGreen.copy(alpha = 0.34f)
         AssistantActivityState.RESPONDING -> PrimaryLight.copy(alpha = 0.44f)
@@ -174,12 +183,16 @@ fun KavyaAssistantOrb(
             )
         }
 
-        // Animated ring when actively responding
-        if (state == AssistantActivityState.RESPONDING) {
+        // Animated ring when actively responding or live listening
+        if (state == AssistantActivityState.RESPONDING || isListeningLive) {
             Canvas(modifier = Modifier.size(baseSize + 24.dp)) {
                 val c = center
                 val baseRadius = (size.minDimension / 2f) - 8f
-                val waveAmp = 5.5f
+                val waveAmp = if (state == AssistantActivityState.RESPONDING) {
+                    5.5f
+                } else {
+                    2.5f + animatedMicLevel * 8.5f
+                }
                 val path = Path()
                 val steps = 72
                 for (i in 0..steps) {
@@ -195,7 +208,7 @@ fun KavyaAssistantOrb(
                     path = path,
                     brush = Brush.sweepGradient(gradientColors),
                     style = Stroke(width = 2.4f, cap = StrokeCap.Round),
-                    alpha = 0.85f
+                    alpha = if (state == AssistantActivityState.RESPONDING) 0.85f else (0.55f + animatedMicLevel * 0.4f)
                 )
             }
         }

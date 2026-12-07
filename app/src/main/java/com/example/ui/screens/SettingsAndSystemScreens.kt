@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,13 +47,159 @@ fun SettingsScreen(navController: NavController) {
         ) {
             item {
                 SettingsSectionHeader("Companion")
+                val context = LocalContext.current
+                var selectedVoice by remember { mutableStateOf(AppPreferences.getLiveVoiceName(context)) }
+                var selectedSensitivity by remember {
+                    mutableStateOf(com.example.voice.NoiseSensitivity.fromPreference(AppPreferences.getLiveNoiseSensitivity(context)))
+                }
+
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
                     backgroundColor = SurfaceGlass.copy(alpha = 0.80f)
                 ) {
-                    SettingRow("Proactive Conversation", "Natural follow-ups, screen context & silence rules", Icons.Default.ChatBubble, AccentCyan) {
-                        navController.navigate("proactive_settings")
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SettingRow("Proactive Conversation", "Natural follow-ups, screen context & silence rules", Icons.Default.ChatBubble, AccentCyan) {
+                            navController.navigate("proactive_settings")
+                        }
+
+                        HorizontalDivider(color = OutlineVariant)
+
+                        // Minimal Gemini Live Voice & Noise Sensitivity controls
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(PrimaryLight.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Mic, contentDescription = null, tint = PrimaryLight, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Gemini Live Voice",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    "Hindi, English & Hinglish • Real-time barge-in",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                    color = TextTertiary
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Voice",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = TextSecondary,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(com.example.ai.GeminiModelRegistry.LIVE_FEMININE_VOICES) { option ->
+                                val isSelected = selectedVoice.equals(option.name, ignoreCase = true)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) Primary.copy(alpha = 0.28f) else SurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) PrimaryLight else OutlineVariant,
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            selectedVoice = option.name
+                                            AppPreferences.setLiveVoiceName(context, option.name)
+                                            com.example.voice.LiveVoiceService.reloadSettings(context)
+                                        }
+                                        .testTag("settings_live_voice_${option.name.lowercase(Locale.ROOT)}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = option.name,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (isSelected) Color.White else TextPrimary
+                                        )
+                                        Text(
+                                            text = option.tone,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = if (isSelected) PrimaryLight else TextTertiary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Noise Sensitivity",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = TextSecondary,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            com.example.voice.NoiseSensitivity.entries.forEach { level ->
+                                val isSelected = selectedSensitivity == level
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) AccentCyan.copy(alpha = 0.22f) else SurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) AccentCyan else OutlineVariant,
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable {
+                                            selectedSensitivity = level
+                                            AppPreferences.setLiveNoiseSensitivity(context, level.name)
+                                            com.example.voice.LiveVoiceService.reloadSettings(context)
+                                        }
+                                        .testTag("settings_noise_${level.name.lowercase(Locale.ROOT)}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
+                                        Text(
+                                            text = level.label,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (isSelected) AccentCyan else TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = when (selectedSensitivity) {
+                                com.example.voice.NoiseSensitivity.LOW -> "Low: Strongest background noise filtering for busy or windy spaces."
+                                com.example.voice.NoiseSensitivity.MEDIUM -> "Medium: Balanced noise filtering for everyday rooms and fans."
+                                com.example.voice.NoiseSensitivity.HIGH -> "High: Best for quiet rooms and soft-spoken voice pickup."
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                            color = TextTertiary,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
                     }
                 }
             }

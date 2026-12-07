@@ -285,23 +285,35 @@ class AssistantHealthFixTest {
     // =========================================================================
 
     @Test
-    fun manifest_removesProhibitedAndMicrophonePermissions() {
+    fun manifest_removesProhibitedPermissionsAndDeclaresLiveVoiceMicrophone() {
         val pm = context.packageManager
-        val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        val pkgInfo = pm.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES
+        )
         val requestedPermissions = pkgInfo.requestedPermissions?.toSet().orEmpty()
 
         assertTrue(
             "ACCESS_NETWORK_STATE must be declared for authoritative connectivity checks",
             Manifest.permission.ACCESS_NETWORK_STATE in requestedPermissions
         )
+        assertTrue(
+            "RECORD_AUDIO must be declared for Gemini Live Voice",
+            Manifest.permission.RECORD_AUDIO in requestedPermissions
+        )
+        assertTrue(
+            "FOREGROUND_SERVICE_MICROPHONE must be declared for LiveVoiceService",
+            "android.permission.FOREGROUND_SERVICE_MICROPHONE" in requestedPermissions
+        )
         assertFalse("QUERY_ALL_PACKAGES must be removed", "android.permission.QUERY_ALL_PACKAGES" in requestedPermissions)
         assertFalse("USE_EXACT_ALARM must be removed", "android.permission.USE_EXACT_ALARM" in requestedPermissions)
         assertFalse("BLUETOOTH_CONNECT must be removed", "android.permission.BLUETOOTH_CONNECT" in requestedPermissions)
         assertFalse("WAKE_LOCK must be removed", Manifest.permission.WAKE_LOCK in requestedPermissions)
-        assertFalse("RECORD_AUDIO must be removed", Manifest.permission.RECORD_AUDIO in requestedPermissions)
-        assertFalse(
-            "FOREGROUND_SERVICE_MICROPHONE must be removed",
-            "android.permission.FOREGROUND_SERVICE_MICROPHONE" in requestedPermissions
-        )
+
+        val liveVoiceService = pkgInfo.services?.firstOrNull {
+            it.name.endsWith(".voice.LiveVoiceService")
+        }
+        assertTrue("LiveVoiceService must be declared in AndroidManifest.xml", liveVoiceService != null)
+        assertFalse("LiveVoiceService must not be exported", liveVoiceService?.exported == true)
     }
 }
